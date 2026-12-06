@@ -135,6 +135,29 @@ func TestRunAbortsEarly(t *testing.T) {
 	}
 }
 
+// A rule with {scenario=...} alone (all requests of that scenario) is accepted and fires like any other,
+// and a rule for a scenario that is not in the run never fires.
+func TestRunAbortOnScenarioFilter(t *testing.T) {
+	p := Plan{Scenario: getScenario(), Users: 1, Duration: time.Second}
+	p.AbortOn = []AbortRule{{When: "http_5xx_rate{scenario=s}>50%"}, {When: "rps{scenario=s}<1"}}
+	if err := p.validate(); err != nil {
+		t.Fatalf("scenario alone rejected: %v", err)
+	}
+
+	inBubble(t, func(t *testing.T) {
+		rep, err := run(context.Background(), Plan{
+			Scenario: getScenario(), BaseURL: "http://stub.test", Users: 2, Duration: 30 * time.Second,
+			AbortOn: []AbortRule{{When: "http_5xx_rate{scenario=other}>50%"}, {When: "http_5xx_rate{scenario=s}>50%", For: 2 * time.Second}},
+		}, failingServer())
+		if want := "jotaro: run aborted: http_5xx_rate{scenario=s}>50% for 2s (at 3s)"; err == nil || !errors.Is(err, ErrAborted) || err.Error() != want {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
+		if rep == nil || rep.Requests.Count == 0 {
+			t.Fatalf("partial report missing: %+v", rep)
+		}
+	})
+}
+
 // The raw data of an aborted run is still written.
 func TestRunAbortWithRaw(t *testing.T) {
 	inBubble(t, func(t *testing.T) {

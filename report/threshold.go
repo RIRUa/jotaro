@@ -44,8 +44,14 @@ import (
 // as a complete quoted string is always the unquoted text, so to select a step whose own name includes quote characters,
 // quote it: p95{step="\"quoted\""}<1s. Threshold.String quotes a name whenever it needs to.
 //
-// {step=...} (optionally together with scenario=...) looks at latency, ratios and requests per step.
-// iteration_fail_rate and the scenario latencies are looked at per scenario with {scenario=...}. rps and dropped are overall only.
+// The request metrics (latency, the ratios, requests) are looked at for the whole run, for one scenario with
+// {scenario=...} (all requests of that scenario, from the merge of its steps' statistics), or for one step with
+// {step=...} (optionally together with scenario=...). rps is looked at for the whole run or one scenario
+// (requests of the scenario divided by the run's elapsed time), not per step.
+// iteration_fail_rate and the scenario latencies are looked at per scenario with {scenario=...}. dropped is overall only.
+//
+// A percentile of a scenario is read from the merged histograms of its steps, so it is approximate (within 1%),
+// as after MergeReports, even for a report that was built from raw data.
 type Threshold struct {
 	Metric   string
 	Scenario string
@@ -69,13 +75,14 @@ const (
 type metricScope int
 
 const (
-	scopeRequests  metricScope = iota // whole run, or {step=...}
+	scopeRequests  metricScope = iota // whole run, {scenario=...} or {step=...}
 	scopeIteration                    // whole run, or {scenario=...}
+	scopeRate                         // requests per second: whole run, or {scenario=...}
 	scopeGlobal                       // whole run only
 )
 
-// metric is the definition of a metric. It holds only the one function that matches its scope.
-// If ok from req or iter is false, there is no data to aggregate.
+// metric is the definition of a metric. It holds only the one function that matches its scope
+// (req for scopeRequests and scopeRate). If ok from req or iter is false, there is no data to aggregate.
 type metric struct {
 	kind  metricKind
 	scope metricScope
@@ -135,7 +142,9 @@ func lookupMetric(name string) (metric, bool) {
 			return float64(q.Count), true
 		}}, true
 	case "rps":
-		return metric{kind: kindNumber, scope: scopeGlobal, glob: (*Report).RPS}, true
+		return metric{kind: kindNumber, scope: scopeRate, req: func(q RequestStats) (float64, bool) {
+			return float64(q.Count), true
+		}}, true
 	case "dropped":
 		return metric{kind: kindNumber, scope: scopeGlobal, glob: func(r *Report) float64 { return float64(r.Dropped) }}, true
 	}
@@ -266,9 +275,9 @@ func ParseThreshold(s string) (Threshold, error) {
 		if t.Step != "" {
 			return fail("%s is filtered with {scenario=...} (step cannot be used)", t.Metric)
 		}
-	case scopeRequests:
-		if t.Step == "" && t.Scenario != "" {
-			return fail("filtering %s needs {step=...} (scenario alone is not enough)", t.Metric)
+	case scopeRate:
+		if t.Step != "" {
+			return fail("%s is filtered with {scenario=...} (step cannot be used)", t.Metric)
 		}
 	}
 
@@ -616,7 +625,8 @@ func (t Threshold) holds(actual float64) bool {
 // CheckResult is the result of checking one threshold against one target.
 type CheckResult struct {
 	Threshold Threshold
-	// Target is what was actually looked at: the scenario and step that matched the filter, such as "checkout/login". Empty for the whole run.
+	// Target is what was actually looked at: the scenario (when {scenario=...} stands alone) or the scenario and step
+	// that matched the filter, such as "checkout" or "checkout/login". Empty for the whole run.
 	Target string
 	Actual float64
 	Pass   bool
@@ -650,8 +660,9 @@ func (r *Report) Check(ts ...Threshold) Checks {
 }
 
 // check evaluates one threshold. The metric's scope decides how many results come back:
-// global and iteration metrics give one, and a request metric gives one for the whole run,
-// or one per matching step when the threshold selects a step.
+// global, iteration and rate metrics give one, and a request metric gives one for the whole run,
+// one for a scenario selected alone ({scenario=...}, the merge of all its steps), or one per matching step
+// when the threshold selects a step.
 // Anything that cannot be judged (unknown metric, no matching scenario or step, no data)
 // comes back as a failing result with a Note, so a typo in CI cannot pass silently.
 func (r *Report) check(t Threshold) []CheckResult {
@@ -688,9 +699,38 @@ func (r *Report) check(t Threshold) []CheckResult {
 		return []CheckResult{judge(t.Scenario, v, ok)}
 	}
 
+	// rate turns a request count into a rate over the run's elapsed time (rps); other metrics use the value as it is.
+	eval := m.req
+	if m.scope == scopeRate {
+		eval = func(q RequestStats) (float64, bool) {
+			v, ok := m.req(q)
+			return perSecond(int(v), r.Elapsed), ok
+		}
+	}
+
 	if t.Step == "" {
-		v, ok := m.req(r.Requests)
-		return []CheckResult{judge("", v, ok)}
+		if t.Scenario == "" {
+			v, ok := eval(r.Requests)
+			return []CheckResult{judge("", v, ok)}
+		}
+		// A scenario alone: every request belongs to a step, so the merge of the steps is all of its requests.
+		// The histograms are kept by the merge, so percentiles come from the combined distribution.
+		var agg RequestStats
+		matched := false
+		for _, sc := range r.Scenarios {
+			if sc.Name != t.Scenario {
+				continue
+			}
+			matched = true
+			for _, st := range sc.Steps {
+				agg = mergeRequests(agg, st.Requests)
+			}
+		}
+		if !matched {
+			return []CheckResult{{Threshold: t, Note: "no matching scenario"}}
+		}
+		v, ok := eval(agg)
+		return []CheckResult{judge(t.Scenario, v, ok)}
 	}
 	var out []CheckResult
 	for _, sc := range r.Scenarios {
@@ -701,7 +741,7 @@ func (r *Report) check(t Threshold) []CheckResult {
 			if st.Name != t.Step {
 				continue
 			}
-			v, ok := m.req(st.Requests)
+			v, ok := eval(st.Requests)
 			out = append(out, judge(sc.Name+"/"+st.Name, v, ok))
 		}
 	}

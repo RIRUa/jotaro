@@ -444,15 +444,16 @@ jotaro check -t 'p95<200ms' -t 'error_rate<1%' -t 'p99{step=login}<100ms' result
 
 | 指標 | 意味 | 値 | 絞り込み |
 |---|---|---|---|
-| `min` `mean` `p50` `p90` `p95` `p99` `max` | リクエストのレイテンシ | 時間（`200ms`、`1.5s`） | `{step=...}` |
-| 上の頭に `corrected_` `ttfb_` `dns_` `connect_` `tls_` | CO 補正後 / TTFB / DNS / TCP / TLS（例: `corrected_p99`） | 時間 | `{step=...}` |
-| `error_rate` | 通信レベルのエラーで終わったリクエストの割合（リクエスト数に対して）。`Expect*` の失敗は含まない | `1%` または `0.01` | `{step=...}` |
-| `http_4xx_rate` `http_5xx_rate` | HTTP 4xx / 5xx の割合 | 割合 | `{step=...}` |
+| `min` `mean` `p50` `p90` `p95` `p99` `max` | リクエストのレイテンシ | 時間（`200ms`、`1.5s`） | `{scenario=...}` `{step=...}` |
+| 上の頭に `corrected_` `ttfb_` `dns_` `connect_` `tls_` | CO 補正後 / TTFB / DNS / TCP / TLS（例: `corrected_p99`） | 時間 | `{scenario=...}` `{step=...}` |
+| `error_rate` | 通信レベルのエラーで終わったリクエストの割合（リクエスト数に対して）。`Expect*` の失敗は含まない | `1%` または `0.01` | `{scenario=...}` `{step=...}` |
+| `http_4xx_rate` `http_5xx_rate` | HTTP 4xx / 5xx の割合 | 割合 | `{scenario=...}` `{step=...}` |
 | `iteration_fail_rate` | 失敗したイテレーションの割合 | 割合 | `{scenario=...}` |
 | `iteration_` + `min` `mean` `p50` `p90` `p95` `p99` `max` | シナリオ 1 周ぶんのレイテンシ（Think を含む。例: `iteration_p95`） | 時間 | `{scenario=...}` |
 | `iteration_active_` + 同じ統計値 | 同上（Think を含まない） | 時間 | `{scenario=...}` |
-| `requests` | リクエスト数 | 数 | `{step=...}` |
-| `rps` `dropped` | 1 秒あたりのリクエスト数 / ドロップされた到着の数 | 数 | 全体のみ |
+| `requests` | リクエスト数 | 数 | `{scenario=...}` `{step=...}` |
+| `rps` | 1 秒あたりのリクエスト数（`{scenario=...}` ではそのシナリオのリクエスト数 ÷ 実行時間） | 数 | `{scenario=...}` |
+| `dropped` | ドロップされた到着の数 | 数 | 全体のみ |
 
 #### 受け付ける値
 
@@ -479,6 +480,9 @@ p95{step="say \"hi\""}<1s
 ### 決めたこと
 
 - `{step=...}` が複数のシナリオにある同名のステップに当たるときは、それぞれを別の結果として確かめる（`scenario=` を足せば 1 つに絞れる）。
+- リクエストの指標（レイテンシ、割合、`requests`）に `{scenario=...}` だけを付けると、そのシナリオの全リクエスト、つまりシナリオの全ステップの統計を合わせたものに対して確かめる（例: `p95{scenario=checkout}<300ms`、`error_rate{scenario=checkout}<0.1%`）。リクエストは必ずどれかのステップに属するので、全ステップを合わせればシナリオのリクエストがすべて入る。結果の `Target` はシナリオ名になる。パーセンタイルは、ステップごとのヒストグラムを合わせた分布から求めるので近似値（1% 以内）で、`MergeReports` の後と同じ。`Plan.Raw` から作った結果のようにパーセンタイルが厳密な結果でも同様。ステップごとの値の平均ではない。
+- `rps{scenario=...}` は、そのシナリオのリクエスト数を結果全体の実行時間で割った値で、ミックスの中で止まってしまったシナリオを見つけるための下限（`rps{scenario=checkout}>50`）に使える。`rps` にステップは指定できない。
+- `{scenario=...}` に当たるシナリオが無い、またはそのシナリオにリクエストが無いときは、満たさなかった扱いになる（`no matching scenario` / `no data`）。
 - **対象が無い・データが無いときは満たさなかった扱い**にする（ステップ名のタイポ、リクエストが 0 件、`ttfb_` の記録が無い、など）。設定の間違いや、動かなかった試験を成功にしないため。
 - `error_rate` は、通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合。`Expect*` の失敗はリクエストのエラーとしては数えない。ステップが `expect_mismatch` で失敗し（ステップのエラーの一覧に出る）、シナリオがそのエラーを返すと `iteration_fail_rate` に反映される。
 - HTTP 4xx/5xx も `error_rate` に含まない。`http_4xx_rate` / `http_5xx_rate` で別に見る。

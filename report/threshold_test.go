@@ -88,8 +88,8 @@ func TestParseThresholdQuotedErrors(t *testing.T) {
 		`p95{step="a"x,scenario}<1s`,           // second filter without a value
 		`p95{"step"="a"}<1s`,                   // keys are not quoted
 		`p95{step="a\q, b"}<1s`,                // bad escape: not a quoted value, so the comma splits it
-		`p95{scenario="a, b"}<1s`,              // scenario alone is still not enough for a request metric
-		`rps{step="a, b"}>10`,                  // global metrics cannot be filtered
+		`rps{step="a, b"}>10`,                  // rps cannot be filtered by step
+		`dropped{scenario="a, b"}>10`,          // global metrics cannot be filtered
 		`iteration_fail_rate{step="a"}<1`,      // step cannot be used
 		`p95{step="a<1s`,                       // never closed
 		`p95{step=a}b}<1s`, `p95{step=a{b}<1s`, // unbalanced braces in an unquoted name
@@ -122,8 +122,9 @@ func TestParseThresholdErrors(t *testing.T) {
 		"p95{step=login<100ms",          // missing }
 		"p95{step}<100ms",               // not key=value
 		"p95{user=1}<100ms",             // unknown key
-		"p95{scenario=checkout}<100ms",  // cannot select by scenario without step
-		"rps{step=login}>10",            // can only be evaluated for the whole run
+		"rps{step=login}>10",            // rps is filtered by scenario only
+		"rps{scenario=a,step=login}>10", // same
+		"dropped{scenario=a}>10",        // can only be evaluated for the whole run
 		"iteration_fail_rate{step=a}<1", // step cannot be used
 		"p95=200ms",                     // = is not an operator
 	} {
@@ -449,6 +450,139 @@ func TestCheckStepScope(t *testing.T) {
 	}
 	if !got["checkout/login"] || got["browse/login"] {
 		t.Errorf("%v", got)
+	}
+}
+
+// TestParseThresholdScenarioAlone checks that {scenario=...} without step is accepted for request metrics and rps.
+func TestParseThresholdScenarioAlone(t *testing.T) {
+	for _, expr := range []string{
+		"p95{scenario=checkout}<300ms", "corrected_p99{scenario=checkout}<1s", "ttfb_p50{scenario=a}<1s",
+		"error_rate{scenario=checkout}<0.1%", "http_4xx_rate{scenario=a}<1%", "http_5xx_rate{scenario=a}<1%",
+		"requests{scenario=a}>=10", "rps{scenario=checkout}>50", `p95{scenario="a, b"}<1s`,
+	} {
+		th, err := ParseThreshold(expr)
+		if err != nil {
+			t.Errorf("%s: %v", expr, err)
+			continue
+		}
+		if th.Scenario == "" || th.Step != "" {
+			t.Errorf("%s: parsed as %+v", expr, th)
+		}
+		if back, err := ParseThreshold(th.String()); err != nil || back != th {
+			t.Errorf("%s: String() = %q does not read back as the same threshold (%+v, %v)", expr, th.String(), back, err)
+		}
+	}
+}
+
+// TestCheckScenarioScope checks that a request metric with {scenario=...} alone is judged on the merge of
+// all steps of that scenario.
+func TestCheckScenarioScope(t *testing.T) {
+	rep := checkReport() // checkout: login 10ms, 20ms; order 100ms (500), 200ms (timeout). browse: login 30ms (404).
+
+	tests := []struct {
+		expr   string
+		pass   bool
+		actual float64
+	}{
+		{"max{scenario=checkout}<=200ms", true, float64(200 * time.Millisecond)},
+		{"max{scenario=checkout}<200ms", false, float64(200 * time.Millisecond)},
+		{"min{scenario=checkout}<=10ms", true, float64(10 * time.Millisecond)},
+		{"mean{scenario=checkout}<=82500us", true, float64(82500 * time.Microsecond)}, // (10+20+100+200)/4 ms
+		{"requests{scenario=checkout}>=4", true, 4},
+		{"requests{scenario=browse}>=2", false, 1},
+		{"error_rate{scenario=checkout}<=25%", true, 0.25}, // 1 timeout of 4 (the other steps of the run do not count)
+		{"error_rate{scenario=checkout}<25%", false, 0.25},
+		{"error_rate{scenario=browse}<1%", true, 0},
+		{"http_5xx_rate{scenario=checkout}<=25%", true, 0.25},
+		{"http_4xx_rate{scenario=browse}>=100%", true, 1},
+		{"http_4xx_rate{scenario=checkout}<1%", true, 0},
+	}
+	for _, tt := range tests {
+		r := checkOne(t, rep, tt.expr)
+		if r.Pass != tt.pass || r.Actual != tt.actual || r.Note != "" {
+			t.Errorf("%s: %+v, want pass=%v actual=%v", tt.expr, r, tt.pass, tt.actual)
+		}
+		if want := checkOne(t, rep, tt.expr).Threshold.Scenario; r.Target != want {
+			t.Errorf("%s: Target = %q, want the scenario name %q", tt.expr, r.Target, want)
+		}
+	}
+
+	// The percentile comes from the merged distribution, not from an average of the steps' percentiles:
+	// 4 values (10, 20, 100, 200ms), so p50 lies between the middle two and p95 is the slowest.
+	p95 := checkOne(t, rep, "p95{scenario=checkout}<1s")
+	if got := time.Duration(p95.Actual); got < 190*time.Millisecond || got > 202*time.Millisecond {
+		t.Errorf("p95 of checkout = %v, want about 200ms (the merged distribution)", got)
+	}
+}
+
+// TestCheckScenarioScopeMixedSteps guards against averaging the steps: a fast step with many requests and a slow
+// step with a few must give the percentile of all requests.
+func TestCheckScenarioScopeMixedSteps(t *testing.T) {
+	ms := time.Millisecond
+	var reqs []record.Record
+	for range 95 {
+		reqs = append(reqs, record.Record{Scenario: "mix", Step: "fast", Code: 200, Latency: 10 * ms})
+	}
+	for range 5 {
+		reqs = append(reqs, record.Record{Scenario: "mix", Step: "slow", Code: 200, Latency: 1000 * ms})
+	}
+	steps := []record.StepRecord{
+		{Scenario: "mix", Step: "fast", Duration: 10 * ms},
+		{Scenario: "mix", Step: "slow", Duration: 1000 * ms},
+	}
+	rep := BuildReport(reqs, steps, nil, time.Second)
+	if r := checkOne(t, rep, "p90{scenario=mix}<=20ms"); !r.Pass {
+		t.Errorf("p90 of 95 fast and 5 slow requests should be fast: %+v", r)
+	}
+	if r := checkOne(t, rep, "p99{scenario=mix}>=900ms"); !r.Pass {
+		t.Errorf("p99 should be the slow step's: %+v", r)
+	}
+}
+
+func TestCheckScenarioScopeMissing(t *testing.T) {
+	rep := checkReport()
+	for _, expr := range []string{"p95{scenario=nothing}<1s", "requests{scenario=nothing}>=0", "rps{scenario=nothing}>=0"} {
+		r := checkOne(t, rep, expr)
+		if r.Pass || r.Note != "no matching scenario" {
+			t.Errorf("%s: a missing scenario must not pass: %+v", expr, r)
+		}
+	}
+
+	// A scenario that has no requests has no latency and no ratio to judge.
+	noReq := BuildReport(nil, []record.StepRecord{{Scenario: "idle", Step: "s", Duration: time.Millisecond}}, nil, time.Second)
+	for _, expr := range []string{"p95{scenario=idle}<1s", "error_rate{scenario=idle}<1%"} {
+		if r := checkOne(t, noReq, expr); r.Pass || r.Note != "no data" {
+			t.Errorf("%s: %+v", expr, r)
+		}
+	}
+	if r := checkOne(t, noReq, "requests{scenario=idle}<1"); !r.Pass {
+		t.Errorf("0 requests is a count of 0: %+v", r)
+	}
+}
+
+// TestCheckRPSScenario checks rps of one scenario (its requests over the elapsed time of the run).
+func TestCheckRPSScenario(t *testing.T) {
+	rep := checkReport() // 5 requests in 1s: checkout 4, browse 1
+	rep.Elapsed = 2 * time.Second
+	for _, tt := range []struct {
+		expr   string
+		pass   bool
+		actual float64
+	}{
+		{"rps<=2.5", true, 2.5}, // the whole run is unchanged
+		{"rps{scenario=checkout}>=2", true, 2},
+		{"rps{scenario=checkout}>2", false, 2},
+		{"rps{scenario=browse}>=1", false, 0.5},
+		{"rps{scenario=browse}>=0.5", true, 0.5},
+	} {
+		r := checkOne(t, rep, tt.expr)
+		if r.Pass != tt.pass || r.Actual != tt.actual {
+			t.Errorf("%s: %+v, want pass=%v actual=%v", tt.expr, r, tt.pass, tt.actual)
+		}
+	}
+	rep.Elapsed = 0
+	if r := checkOne(t, rep, "rps{scenario=checkout}>0"); r.Pass || r.Actual != 0 {
+		t.Errorf("no elapsed time gives 0: %+v", r)
 	}
 }
 
