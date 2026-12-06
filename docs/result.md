@@ -289,7 +289,7 @@ The fields are the elapsed time / `Duration` and the throughput of the last seco
 | Field | Meaning | Same as |
 |---|---|---|
 | `p95` | 95th percentile of the request latency (an approximation within 1% relative error) | `p95` |
-| `err` | share of requests that ended in a transport-level error (a timeout, a refused connection and so on). A request that got a response is never counted here, whatever its status, so a server that answers every request with `500`, or with a body that fails an `Expect*` check, still shows `err=0.0%` | `error_rate` |
+| `err` | share of requests that ended in a transport-level error (a timeout, a refused connection and so on). A request that got a complete response is never counted here, whatever its status (one whose body read failed is), so a server that answers every request with `500`, or with a body that fails an `Expect*` check, still shows `err=0.0%` | `error_rate` |
 | `5xx` | share of requests that got a 5xx response. A request that ended in a transport-level error is not counted here | `http_5xx_rate` |
 | `fail` | share of finished iterations that ended with an error of any kind, such as the error that a failed `Expect*` check returns from the scenario | `iteration_fail_rate` |
 | `dropped` | number of arrivals dropped because of `MaxUsers` (open model) | `dropped` |

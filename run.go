@@ -92,8 +92,8 @@ type Plan struct {
 	//   - p95, the 95th percentile of the request latency over the run so far (an approximation within
 	//     1% relative error);
 	//   - err, the share of requests so far that ended in a transport-level error (a timeout, a refused
-	//     connection and so on). It is the same as error_rate in the report. A request that got a response is
-	//     never counted here, whatever its status, so a server that answers every request with 500 or with a
+	//     connection and so on). It is the same as error_rate in the report. A request that got a complete response is
+	//     never counted here, whatever its status (one whose body read failed is), so a server that answers every request with 500 or with a
 	//     body that fails an Expect check still shows err=0.0%;
 	//   - 5xx, the share of requests so far that got a 5xx response (http_5xx_rate). A request that ended in
 	//     a transport-level error is not counted here;
