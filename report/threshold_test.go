@@ -555,8 +555,44 @@ func TestCheckScenarioScopeMissing(t *testing.T) {
 			t.Errorf("%s: %+v", expr, r)
 		}
 	}
-	if r := checkOne(t, noReq, "requests{scenario=idle}<1"); !r.Pass {
-		t.Errorf("0 requests is a count of 0: %+v", r)
+	// A scenario whose steps made no requests is a finished fact: the count is 0.
+	for _, expr := range []string{"requests{scenario=idle}<1", "rps{scenario=idle}<1"} {
+		if r := checkOne(t, noReq, expr); !r.Pass || r.Actual != 0 {
+			t.Errorf("%s: 0 requests is a count of 0: %+v", expr, r)
+		}
+	}
+}
+
+// TestCheckScenarioScopeLiveSnapshot checks a snapshot taken while a step has not finished yet (what AbortOn
+// reads): the scenario's requests are in the whole-run numbers but its steps are not listed, so a rule on the
+// scenario must have no data instead of reading 0 and holding.
+func TestCheckScenarioScopeLiveSnapshot(t *testing.T) {
+	origin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	agg := NewAggregator(origin)
+	for i := range 40 {
+		agg.ObserveRequest(record.Record{
+			Scenario: "s", Step: "long", Code: 200, Latency: 10 * time.Millisecond,
+			Start: origin.Add(time.Duration(i) * 10 * time.Millisecond),
+		})
+	}
+	rep := agg.Snapshot(2 * time.Second)
+	if rep.Requests.Count != 40 {
+		t.Fatalf("whole-run requests = %d, want 40", rep.Requests.Count)
+	}
+	if r := checkOne(t, rep, "rps<5"); r.Pass || r.Actual != 20 {
+		t.Errorf("whole run: %+v", r)
+	}
+	for _, expr := range []string{"rps{scenario=s}<5", "requests{scenario=s}<1", "p95{scenario=s}<1s", "error_rate{scenario=s}<1%"} {
+		if r := checkOne(t, rep, expr); r.Pass || r.Note != "no data" {
+			t.Errorf("%s: a scenario with no finished step must have no data: %+v", expr, r)
+		}
+	}
+
+	// Once a step has finished, its requests count.
+	agg.ObserveStep(record.StepRecord{Scenario: "s", Step: "long", Start: origin, Duration: 400 * time.Millisecond})
+	rep = agg.Snapshot(2 * time.Second)
+	if r := checkOne(t, rep, "rps{scenario=s}<5"); r.Pass || r.Actual != 20 {
+		t.Errorf("after the step finished: %+v", r)
 	}
 }
 

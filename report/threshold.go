@@ -715,19 +715,26 @@ func (r *Report) check(t Threshold) []CheckResult {
 		}
 		// A scenario alone: every request belongs to a step, so the merge of the steps is all of its requests.
 		// The histograms are kept by the merge, so percentiles come from the combined distribution.
+		// A scenario with no step statistics at all (in a live Aggregator.Snapshot, before the first instance of any of
+		// its steps has finished, its requests are in Requests but not yet in its steps) has nothing to merge: that is
+		// "no data", not a count of 0, so a rule such as rps{scenario=a}<5 cannot hold on a healthy run.
 		var agg RequestStats
-		matched := false
+		matched, steps := false, 0
 		for _, sc := range r.Scenarios {
 			if sc.Name != t.Scenario {
 				continue
 			}
 			matched = true
+			steps += len(sc.Steps)
 			for _, st := range sc.Steps {
 				agg = mergeRequests(agg, st.Requests)
 			}
 		}
 		if !matched {
 			return []CheckResult{{Threshold: t, Note: "no matching scenario"}}
+		}
+		if steps == 0 {
+			return []CheckResult{{Threshold: t, Target: t.Scenario, Note: "no data"}}
 		}
 		v, ok := eval(agg)
 		return []CheckResult{judge(t.Scenario, v, ok)}
