@@ -61,7 +61,7 @@ Report
 | `DNS` / `Connect` / `TLS` | 接続を張る各区間の時間。その区間が実際に起きたリクエストだけ |
 | `NewConns` / `ReusedConns` | `NewConns` は開いた接続の数（各接続を最初に使ったリクエストで数える。つまり 1 回以上リクエストを運んだ接続の数）、`ReusedConns` は先行するリクエストがすでに使った接続を使ったリクエストの数。接続を張ったが一度もリクエストを運ばなかった接続はどちらにも数えないので、サーバーが受け付けた接続数は `NewConns` より多いことがある（実行終了時にまだアイドルだった接続、失敗した dial、HTTP/2 で `net/http` が開始時に余分に張って使わずに閉じる接続）。HTTP/2 は 1 本の接続で多数のリクエストをさばくので `NewConns` は小さくなる |
 | `Corrected` | 予定開始時刻からの時間（Coordinated Omission 補正後）。クローズドモデル（`Users` / `UserStages`）では `Latency` と同じ。オープンモデルでは、何もキューに入っていなくても、負荷生成側が加える小さな一定量だけ `Latency` より大きい。[`tuning_jp.md`](tuning_jp.md#corrected-と-latency) を参照 |
-| `Status` | `"2xx"` などステータスクラスごとの件数 |
+| `Status` | `"2xx"` などステータスクラスごとの件数。失敗しなかったリクエストだけが入る（`ErrKind` があるリクエストは入らない）ので、`sum(Status) + sum(Errors) == Count` になる |
 | `Errors` | 通信レベルのエラーの内訳（`ErrKind` ごと）。`Expect*` の失敗は入らない（ステップの `Errors` に入る） |
 | `BytesIn` / `BytesOut` | ボディのバイト数（ヘッダーは含まない）。`BytesIn` は展開後のレスポンスボディ、`BytesOut` はリクエストボディで、どちらもワイヤ上のトラフィックではない。[`tuning_jp.md`](tuning_jp.md#bytes_in-と-bytes_out) を参照 |
 
@@ -79,7 +79,7 @@ Report
 | `panic` | シナリオ関数が panic した（テストコードのバグで、対象の性質ではない）。ステップとイテレーションにだけ現れる |
 | `other` | 上記以外 |
 
-HTTP 4xx/5xx は `ErrKind` ではなくステータス（`Status`）として記録される。両方を持つリクエストもある。ステータス行を受け取ったあとでボディの読み取りに失敗した場合（タイムアウトなど）、記録は `Code` と `ErrKind` の両方を持つ。
+HTTP 4xx/5xx は `ErrKind` ではなくステータス（`Status`）として記録される。失敗したリクエストにステータスクラスはない。`ErrKind` がなく、ステータスが 300 未満のリクエストが成功で、どのリクエストも `Status` か `Errors` のどちらか一方にだけ数えられる。ステータス行を受け取ったあとでボディの読み取りに失敗した場合（ボディの途中でタイムアウトした、接続がリセットされた、ボディが `Content-Length` より短かった）、生の記録は診断用に `Code` を残す（`record.Record.Code`）が、リクエストは `ErrKind` だけに数えられる。`Status` にも、時系列の `http_5xx` にも、`http_4xx_rate` / `http_5xx_rate` にも入らない。`TTFB` は記録する。応答が来始めたからで、「答え始めたが終わらなかった」ことを示す唯一の手がかりになる。シナリオからは `Response.Code` と非 nil の `Response.Err()` が同時に見えるので、`Code` を読む前に `Err()` を確かめる（`ExpectStatus` はそうしている）。
 
 どこに記録されるか: 通信レベルの種類（`timeout`、`connection_refused`、`dns`、`tls`、`canceled`、`other`）はリクエストに記録され、エラーがステップやイテレーションから返されたときは、それらにも記録される。`panic` は、実行中だったステップとイテレーションに記録される。ステップは panic までの時間つきで失敗（`Failed`）として一覧に載り、panic 前に送ったリクエストもそのステップに残り、実行は他のユーザーで続く。実行中の最初の panic は、実行が終わったあとにスタックつきで一度だけ `Plan.Progress`（`Progress` が nil のときは標準エラー）に書かれ、以降のものは数えるだけ。`expect_mismatch` は、応答が届いたあとの `Expect*` の呼び出しで決まるので、リクエストには**記録されない**。ステップの `Errors`（シナリオがそのエラーを返したときはイテレーションの `Errors`）に現れ、ステップを失敗（`Failed`）にする。`error_rate`（5 章）に映らないのはこのため。
 
@@ -158,7 +158,7 @@ jotaro merge -format html -o report.html a.json b.json
 - **ヒストグラム**: 各 `latency` に対数バケット（DDSketch 方式、相対誤差 1%）を持たせた（JSON の `buckets`: バケット番号 → 件数）。バケットは足し算で結合できるので、何台分でも順序に関係なく同じ結果になる。全記録から作ったレポート（`BuildReport`、`FromRaw`）の `P50`〜`P99` は nearest-rank の正確な値。逐次集計したもの（`Run`。`Plan.Raw` の有無は問わない）と、結合したものは近似になる。
 - **サイズ**: バケットの数は分布の広がりで決まる（件数には比例しない）。10 万件・裾の重い分布で 1 つの `latency` あたり数百バケット。
 - **接続の内訳 (`requests` と各ステップの `requests`、version 3)**: `dns` / `connect`（TCP）/ `tls` は、その区間が実際に起きたリクエストだけのレイテンシ分布（`buckets` つき）。接続を再利用したリクエストや、http の TLS は含まない。`conn_new` は開いた接続の数（各接続を最初に使ったリクエストで数える）、`conn_reused` は先行するリクエストがすでに使った接続を使ったリクエストの数で、再利用率は `conn_reused / (conn_new + conn_reused)`。`net/http` 自身の「再利用」フラグは使わない。そのフラグは、あるリクエストのために張ったがアイドルプールに入り、別のリクエストが最初に使った接続も再利用と数えるため（TLS はハンドシェイクが遅いのでよく起きる）、`conn_new` が実際に開いた接続数より少なく出ていた。接続を張ったが一度もリクエストを運ばなかった接続（実行終了時にまだアイドルだったもの、HTTP/2 で `net/http` が開始時に余分に張って使わずに閉じるもの）はどちらにも数えないので、サーバーが受け付けた接続数は `conn_new` より多いことがある。接続の失敗はエラーとして現れる。dial した接続をすべて数えることは [#184](https://github.com/RIRUa/jotaro/issues/184) で扱う。`dns` / `connect` / `tls` の分布は接続を張り始めたリクエストのもので、`conn_new` に数えたリクエストと別のことがある。接続を得る前に失敗したリクエストはどちらにも数えない。version 1・2 の JSON には無い（0・空として読める）。
-- **時系列 (`series`、version 3)**: `started_at` からの 1 秒ごとの配列。要素は `second` / `requests` / `errors`（通信エラー。HTTP 4xx/5xx は含まない）/ `http_5xx`（HTTP 5xx の数。ステータスが 5xx で、そのあとボディの読み取りに失敗したリクエストは `errors` にも数えられるので、重なることがある。無ければ 0）/ `latency`（`buckets` つき）/ `conn_new` / `conn_reused`（その秒に開始したリクエストのうち、最初に接続を使った数 / すでに使われた接続を使った数。上記参照）/ `dns` / `connect` / `tls`（その区間が起きたリクエストだけの分布。`buckets` つき。`requests` の同名のフィールドと同じ範囲）/ `concurrency`（その秒の実行中イテレーション数の最大）。`started_at` が無いと空。結合では `started_at` の差だけ秒をずらして足し、`concurrency` は合計（上限の見積り）。version 1・2 の JSON には無い。`conn_new` 以降は version 3 に後から足した項目で、無い JSON は 0・空として読む（互換を壊さないので版は上げていない）。
+- **時系列 (`series`、version 3)**: `started_at` からの 1 秒ごとの配列。要素は `second` / `requests` / `errors`（通信エラー。HTTP 4xx/5xx は含まない）/ `http_5xx`（HTTP 5xx の数。`errors` とは重ならない。ステータスが 5xx で、そのあとボディの読み取りに失敗したリクエストは `errors` だけに数える。無ければ 0）/ `latency`（`buckets` つき）/ `conn_new` / `conn_reused`（その秒に開始したリクエストのうち、最初に接続を使った数 / すでに使われた接続を使った数。上記参照）/ `dns` / `connect` / `tls`（その区間が起きたリクエストだけの分布。`buckets` つき。`requests` の同名のフィールドと同じ範囲）/ `concurrency`（その秒の実行中イテレーション数の最大）。`started_at` が無いと空。結合では `started_at` の差だけ秒をずらして足し、`concurrency` は合計（上限の見積り）。version 1・2 の JSON には無い。`conn_new` 以降は version 3 に後から足した項目で、無い JSON は 0・空として読む（互換を壊さないので版は上げていない）。
 - **負荷生成側の健全性 (`health`、version 3)**: `jotaro.Run` を動かしているプロセスの、`started_at` からの 1 秒ごとの配列。要素は `second` / `goroutines`（その秒の終わりのゴルーチン数）/ `cpu`（その秒に使った CPU 時間の割合。GOMAXPROCS 個の CPU 全体に対して 0〜1。取得できない環境では -1）。`BuildReport` だけで作った結果や、古い JSON には無い（空）。結合では秒をずらして重ね、`goroutines` は合計、`cpu` は最大（負荷生成側が複数あるときは、一番詰まっているものを見る）。
   - CPU は `getrusage`（Unix 系）の CPU 時間から求める。Windows など取得できない環境では -1 で、グラフや平均には含めない。`runtime/metrics` の `/cpu/classes/*` は GC のたびにしか更新されないため使っていない。
   - 負荷をかける対象を同じプロセスで動かしている（`examples/checkout` など）と、その分も含む。
@@ -289,7 +289,7 @@ Run ─(Plan.Progress)─▶ コンソールに 1 秒ごとの 1 行
 | 項目 | 意味 | 対応するもの |
 |---|---|---|
 | `p95` | リクエストのレイテンシの 95 パーセンタイル（相対誤差 1% 以内の近似値） | `p95` |
-| `err` | 通信レベルのエラー（タイムアウト、接続拒否など）で終わったリクエストの割合。応答が返ったリクエストは、ステータスにかかわらず数えない。そのため、すべてのリクエストに `500` を返すサーバーや、本文が `Expect*` の検査に失敗するサーバーでも `err=0.0%` のままになる | `error_rate` |
+| `err` | 通信レベルのエラー（タイムアウト、接続拒否など）で終わったリクエストの割合。応答を最後まで受け取ったリクエストは、ステータスにかかわらず数えない（ボディの読み取りに失敗したものは数える）。そのため、すべてのリクエストに `500` を返すサーバーや、本文が `Expect*` の検査に失敗するサーバーでも `err=0.0%` のままになる | `error_rate` |
 | `5xx` | 5xx の応答を受け取ったリクエストの割合。通信レベルのエラーで終わったリクエストは数えない | `http_5xx_rate` |
 | `fail` | 終わったイテレーションのうち、何らかのエラーで終わったものの割合。`Expect*` の検査に失敗してシナリオがそのエラーを返した場合もここに入る | `iteration_fail_rate` |
 | `dropped` | `MaxUsers` のためにドロップした到着の数（オープンモデル） | `dropped` |
@@ -400,7 +400,7 @@ jotaro export -format vegeta|csv [-o 出力先] <raw.jsonl | ->
 
 生データ（`Plan.Raw` の出力。集計済みの結果は読まない）を読み、他のツール向けに変換する。
 
-- `vegeta`: リクエストごとに 1 つの JSON オブジェクトを、開始時刻の順に、vegeta の結果の形式で出す。`vegeta report -type=json` や `vegeta plot` で読める。この形式はシナリオやステップの詳細を持てないので、attack 名は `<シナリオ>/<ステップ>` にする。通信レベルのエラーは code 0 で、メッセージにエラーの種類が入る。HTTP 4xx/5xx はステータスコードのまま。ライブラリでは `report.WriteVegeta(w, raw)`。
+- `vegeta`: リクエストごとに 1 つの JSON オブジェクトを、開始時刻の順に、vegeta の結果の形式で出す。`vegeta report -type=json` や `vegeta plot` で読める。この形式はシナリオやステップの詳細を持てないので、attack 名は `<シナリオ>/<ステップ>` にする。失敗したリクエストは、ステータス行が届いていた場合（ボディの読み取りに失敗したとき）も code 0 で、メッセージにエラーの種類が入る。エラーのない HTTP 4xx/5xx はステータスコードのまま。ライブラリでは `report.WriteVegeta(w, raw)`。
 - `csv`: 1 秒ごとの時系列を、ヘッダー行つきで出す。`second`、`requests`、`errors`、`http_5xx`、`new_conns`、`reused_conns`、`concurrency`、`latency_min_ms` / `mean` / `p50` / `p90` / `p95` / `p99` / `max`（小数つきのミリ秒なので、表計算でそのまま使える）。ライブラリでは `Report.WriteSeriesCSV(w)`。
 
 `-o` は出力先のファイル（省くと標準出力。書き込みに失敗したら途中のファイルを消す）。終了コードは、`0`、`1`（読み書きの失敗）、`2`（使い方の誤り。`-format` が無い・未知など）。

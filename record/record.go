@@ -43,7 +43,10 @@ type Record struct {
 	Method string
 	URL    string
 	// Code is the HTTP status code. It is 0 when no response was received (Err is then set).
-	// It can be non-zero together with a non-empty Err: the status line arrived but reading the body failed (see #149).
+	// It can be non-zero together with a non-empty Err: the status line arrived but reading the body failed.
+	// The raw record keeps that code for diagnosis, but a record with Err set is a failed request and has no
+	// status class: reports count it under its error kind only, never in Status or as a 5xx response.
+	// A request is a success when Err is empty and Code is below 300.
 	Code int
 	// Err is the kind of network error. HTTP 4xx/5xx alone are expressed by Code, not by Err.
 	Err ErrKind

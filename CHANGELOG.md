@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- A request whose status line arrived but whose body read then failed (the client timeout fired mid-body, the connection was reset, the body was shorter than `Content-Length`) was counted twice: in `Status` (`2xx=6`) and in `Errors` (`timeout=6`), so `sum(status) + sum(errors)` exceeded `requests`, and a 5xx with a failed body raised both `error_rate` and `http_5xx_rate`. A failed request now has no status class: it is counted under its error kind only, in `RequestStats.Status`, the per-second `http_5xx`, `jotaro_responses_total` of `/metrics`, and the `http_4xx_rate` / `http_5xx_rate` thresholds, so `sum(Status) + sum(Errors) == Count`; a success is a request with no error and a status below 300. The raw record keeps its `Code` for diagnosis, and `TTFB` is still recorded. The vegeta export writes code 0 for such a request, as for any other failed request (#149). This may affect existing code: a run with slow or truncated bodies now reports fewer `2xx` / `5xx` and the same number of errors, so a `http_5xx_rate` threshold or a baseline taken from older reports can differ for the same load, and a vegeta file made from raw data no longer shows the received code for them. Result files from older versions are read as before, and aggregating their raw data applies the new rule.
+
 ## [0.1.4] - 2026-11-28
 
 ### Added

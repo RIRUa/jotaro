@@ -329,14 +329,14 @@ func requestStats(reqs []record.Record, at []int) RequestStats {
 		case record.ConnReused:
 			st.ReusedConns++
 		}
-		if r.Code > 0 {
+		// A failed request has no status class (see reqAcc.add).
+		if r.Err != record.ErrNone {
+			st.Errors = count(st.Errors, r.Err)
+		} else if r.Code > 0 {
 			if st.Status == nil {
 				st.Status = map[string]int{}
 			}
 			st.Status[fmt.Sprintf("%dxx", r.Code/100)]++
-		}
-		if r.Err != record.ErrNone {
-			st.Errors = count(st.Errors, r.Err)
 		}
 		st.BytesIn += r.BytesIn
 		st.BytesOut += r.BytesOut

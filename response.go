@@ -13,6 +13,8 @@ import (
 // HTTP 4xx/5xx are not network errors, so Err stays nil and the status goes into Code.
 type Response struct {
 	// Code is the HTTP status code. It is 0 when no response was received.
+	// It can be non-zero together with a non-nil Err: the status line arrived but reading the body failed.
+	// Such a request is a failure and is not counted in a status class, so check Err before reading Code.
 	Code int
 	// Header holds the response headers. It is nil when no response was received.
 	Header http.Header

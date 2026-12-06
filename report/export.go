@@ -31,16 +31,21 @@ type vegetaResult struct {
 // WriteVegeta writes the requests of raw as vegeta results, one JSON object per line, ordered by start time.
 // The attack name is "<scenario>/<step>". Scenario and step details beyond that are lost,
 // which is a limit of the vegeta format.
-// A network error has code 0 and the error kind as its message. HTTP 4xx/5xx keep their status code.
+// A failed request has code 0 and the error kind as its message, even when a status line was received
+// (for example a body read that timed out). HTTP 4xx/5xx without an error keep their status code.
 func WriteVegeta(w io.Writer, raw *record.Raw) error {
 	reqs := slices.Clone(raw.Requests)
 	slices.SortStableFunc(reqs, func(a, b record.Record) int { return a.Start.Compare(b.Start) })
 	enc := json.NewEncoder(w)
 	for i, r := range reqs {
+		code := r.Code
+		if r.Err != record.ErrNone {
+			code = 0 // a failed request has no status class, even if the status line arrived
+		}
 		err := enc.Encode(vegetaResult{
 			Attack:    r.Scenario + "/" + r.Step,
 			Seq:       uint64(i),
-			Code:      uint16(r.Code),
+			Code:      uint16(code),
 			Timestamp: r.Start,
 			Latency:   r.Latency.Nanoseconds(),
 			BytesOut:  uint64(r.BytesOut),
