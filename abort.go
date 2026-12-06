@@ -37,7 +37,9 @@ var ErrAborted = errors.New("jotaro: run aborted")
 // The condition is evaluated every second against the whole run so far (not a sliding window), the same way
 // Report.Check reads a finished report. Percentiles are therefore the approximate ones of a run without Plan.Raw.
 // Nothing counts as holding while there is no data yet (for example before the first request has finished,
-// or before a step named in a {step=...} filter has run).
+// or before a step named in a {step=...} filter has run). A {scenario=...} filter without a step reads the steps
+// that have finished at least once: the requests of a step whose first run is still going are not counted yet, so
+// early in a run such a scenario can look smaller than it is, and a scenario with no finished step has no data.
 type AbortRule struct {
 	// When is the condition, such as "error_rate>50%".
 	When string

@@ -444,15 +444,16 @@ Exit code 1 if any threshold is not met. If a threshold is malformed or the file
 
 | Metric | Meaning | Value | Filter |
 |---|---|---|---|
-| `min` `mean` `p50` `p90` `p95` `p99` `max` | Request latency | Duration (`200ms`, `1.5s`) | `{step=...}` |
-| The above prefixed with `corrected_` `ttfb_` `dns_` `connect_` `tls_` | After CO correction / TTFB / DNS / TCP / TLS (e.g. `corrected_p99`) | Duration | `{step=...}` |
-| `error_rate` | Share of requests that ended in a transport-level error (of the number of requests). `Expect*` failures are not included | `1%` or `0.01` | `{step=...}` |
-| `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx | Ratio | `{step=...}` |
+| `min` `mean` `p50` `p90` `p95` `p99` `max` | Request latency | Duration (`200ms`, `1.5s`) | `{scenario=...}` `{step=...}` |
+| The above prefixed with `corrected_` `ttfb_` `dns_` `connect_` `tls_` | After CO correction / TTFB / DNS / TCP / TLS (e.g. `corrected_p99`) | Duration | `{scenario=...}` `{step=...}` |
+| `error_rate` | Share of requests that ended in a transport-level error (of the number of requests). `Expect*` failures are not included | `1%` or `0.01` | `{scenario=...}` `{step=...}` |
+| `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx | Ratio | `{scenario=...}` `{step=...}` |
 | `iteration_fail_rate` | Share of failed iterations | Ratio | `{scenario=...}` |
 | `iteration_` + `min` `mean` `p50` `p90` `p95` `p99` `max` | Latency of a whole scenario iteration, including Think time (e.g. `iteration_p95`) | Duration | `{scenario=...}` |
 | `iteration_active_` + the same statistics | Same, without Think time | Duration | `{scenario=...}` |
-| `requests` | Number of requests | Number | `{step=...}` |
-| `rps` `dropped` | Requests per second / number of dropped arrivals | Number | Overall only |
+| `requests` | Number of requests | Number | `{scenario=...}` `{step=...}` |
+| `rps` | Requests per second (with `{scenario=...}`, the requests of that scenario divided by the elapsed time of the run) | Number | `{scenario=...}` |
+| `dropped` | Number of dropped arrivals | Number | Overall only |
 
 #### Accepted values
 
@@ -479,6 +480,9 @@ Inside the quotes everything is literal, and `\"` and `\\` are escapes (the othe
 ### Decisions
 
 - When `{step=...}` matches same-named steps in several scenarios, each is checked as a separate result (add `scenario=` to narrow it to one).
+- A request metric (latency, the ratios, `requests`) with `{scenario=...}` alone is judged on all requests of that scenario, that is, on the merge of the statistics of all its steps (for example `p95{scenario=checkout}<300ms` or `error_rate{scenario=checkout}<0.1%`). Every request belongs to a step, so the steps together cover all requests of the scenario. `Target` in the result is the scenario name. Percentiles come from the merged histograms of the steps, so they are approximate (within 1%), the same as after `MergeReports`, even for a result built from raw data (such as `FromRaw`) whose percentiles are otherwise exact. They are not an average of the steps' percentiles (but, as in `MergeReports`, a result without histograms, such as version 1 JSON, falls back to a count-weighted average of the steps' percentiles).
+- `rps{scenario=...}` is the requests of that scenario divided by the elapsed time of the run. It is a useful floor for a mix, since it catches a scenario that silently stopped running (`rps{scenario=checkout}>50`). `rps` cannot be filtered by step.
+- When no scenario matches `{scenario=...}` the result is `no matching scenario`, and when the scenario has no step statistics yet it is `no data`; both count as not met. For a scenario whose steps made no requests, latencies and ratios have `no data`, while `requests` and `rps` are 0. When `Plan.AbortOn` reads a run in progress, only steps that have finished at least once are counted: the requests of a step whose first run is still going are not included yet.
 - **When the target or data is missing, the threshold counts as not met** (a typo in a step name, zero requests, no `ttfb_` records, etc.), so that a misconfiguration or a test that did not run is not treated as a success.
 - `error_rate` is the share of requests that ended in a transport-level error (timeout, connection refused, DNS failure and so on). A failed `Expect*` check is not counted as a request error: it fails the step with `expect_mismatch`, which is listed in the step's errors, and it reaches `iteration_fail_rate` when the scenario returns that error.
 - HTTP 4xx/5xx are not in `error_rate` either. View them with `http_4xx_rate` / `http_5xx_rate`.
