@@ -18,8 +18,8 @@ type SeriesPoint struct {
 	Requests int
 	// Errors is how many of them ended in a network error (Err is not empty). HTTP 4xx/5xx are not included.
 	Errors int
-	// HTTP5xx is how many of them returned HTTP 5xx. It can overlap with Errors: a request whose status line
-	// was 5xx but whose body then failed to arrive is counted in both (see #149).
+	// HTTP5xx is how many of them returned HTTP 5xx. It does not overlap with Errors: a request whose status line
+	// was 5xx but whose body then failed to arrive is a failed request and is counted in Errors only.
 	HTTP5xx int
 	// NewConns / ReusedConns are, among the requests started in this interval, the number that were the first to use
 	// a connection (the connection was opened for them) and the number that used a connection that had carried
@@ -73,8 +73,7 @@ func buildSeries(origin time.Time, reqs []record.Record, iters []record.Iteratio
 		pts[i].Requests++
 		if r.Err != record.ErrNone {
 			pts[i].Errors++
-		}
-		if r.Code >= 500 {
+		} else if r.Code >= 500 { // a failed request has no status class
 			pts[i].HTTP5xx++
 		}
 		switch r.Conn {

@@ -116,14 +116,15 @@ func (q *reqAcc) add(r *record.Record) {
 	case record.ConnReused:
 		q.reusedConns++
 	}
-	if r.Code > 0 {
+	// A failed request has no status class: it is counted under its error kind only, even when the
+	// status line arrived (the body read failed), so that sum(Status) + sum(Errors) == Count.
+	if r.Err != record.ErrNone {
+		q.errors = count(q.errors, r.Err)
+	} else if r.Code > 0 {
 		if q.status == nil {
 			q.status = map[string]int{}
 		}
 		q.status[statusClass(r.Code)]++
-	}
-	if r.Err != record.ErrNone {
-		q.errors = count(q.errors, r.Err)
 	}
 	q.bytesIn += r.BytesIn
 	q.bytesOut += r.BytesOut
@@ -276,8 +277,7 @@ func (a *Aggregator) ObserveRequest(r record.Record) {
 	s.requests++
 	if r.Err != record.ErrNone {
 		s.errors++
-	}
-	if r.Code >= 500 {
+	} else if r.Code >= 500 { // a failed request has no status class
 		s.http5xx++
 	}
 	switch r.Conn {

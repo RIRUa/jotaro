@@ -1,6 +1,7 @@
 package jotaro
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/RIRUa/jotaro/record"
+	"github.com/RIRUa/jotaro/report"
 )
 
 // testExec returns an executor that collects the resulting record.Record values into records.
@@ -235,5 +237,81 @@ func TestConnReuse(t *testing.T) {
 	}
 	if got[1].Conn != record.ConnReused || got[1].Connect != 0 || got[1].TLS != 0 || got[1].DNS != 0 {
 		t.Errorf("the second should reuse the connection with no phases: %+v", got[1])
+	}
+}
+
+// A request whose status line arrived but whose body read failed is a failed request: the report counts it under
+// its error kind only, never in a status class as well (#149). The raw record keeps the code for diagnosis.
+func TestFailedBodyIsNotInAStatusClass(t *testing.T) {
+	// Each handler promises 100 bytes, sends 7 and then either stalls until the client gives up or hangs up.
+	handler := func(status int, stall bool) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(status)
+			w.Write([]byte("partial"))
+			w.(http.Flusher).Flush()
+			if stall {
+				<-r.Context().Done()
+			}
+		})
+	}
+	cases := []struct {
+		name  string
+		h     http.Handler
+		kind  record.ErrKind
+		code  int
+		which string // the status class the request would have been counted in before the fix
+	}{
+		{"timeout while reading the body", handler(200, true), record.ErrTimeout, 200, "2xx"},
+		{"truncated body", handler(200, false), record.ErrOther, 200, "2xx"},
+		{"5xx with a truncated body", handler(503, false), record.ErrOther, 503, "5xx"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(tc.h)
+			defer srv.Close()
+
+			var raw bytes.Buffer
+			rep, err := Run(context.Background(), Plan{
+				BaseURL: srv.URL, Users: 2, Timeout: 100 * time.Millisecond, Duration: 250 * time.Millisecond,
+				Raw: &raw,
+				Scenario: NewScenario("s", func(ctx context.Context, u *User) error {
+					return u.Step("a", func(s *Step) error { return s.Get("/").Do().ExpectStatus(200) })
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			q := rep.Requests
+			if q.Count == 0 {
+				t.Fatal("no requests were made")
+			}
+			if len(q.Status) != 0 {
+				t.Errorf("Status = %v, want none: every request failed (%s would have been %d)", q.Status, tc.which, q.Count)
+			}
+			if q.Errors[tc.kind] != q.Count || len(q.Errors) != 1 {
+				t.Errorf("Errors = %v, want %s=%d", q.Errors, tc.kind, q.Count)
+			}
+			for _, p := range rep.Series {
+				if p.HTTP5xx != 0 {
+					t.Errorf("series second %d: http_5xx = %d, want 0 (a failed request is not a 5xx response)", p.Second, p.HTTP5xx)
+				}
+			}
+
+			// The raw data keeps the status that was received, and aggregating it again gives the same answer.
+			rr, err := record.ReadRaw(&raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rr.Requests {
+				if r.Code != tc.code || r.Err != tc.kind {
+					t.Errorf("raw record: Code=%d Err=%q, want %d and %q", r.Code, r.Err, tc.code, tc.kind)
+				}
+			}
+			if again := report.FromRaw(rr).Requests; len(again.Status) != 0 || again.Errors[tc.kind] != q.Count {
+				t.Errorf("FromRaw: Status=%v Errors=%v, want no status and %s=%d", again.Status, again.Errors, tc.kind, q.Count)
+			}
+		})
 	}
 }
