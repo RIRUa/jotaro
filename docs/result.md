@@ -449,6 +449,7 @@ Exit code 1 if any threshold is not met. If a threshold is malformed or the file
 | `error_rate` | Share of requests that ended in a transport-level error (of the number of requests). `Expect*` failures are not included | `1%` or `0.01` | `{scenario=...}` `{step=...}` |
 | `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx | Ratio | `{scenario=...}` `{step=...}` |
 | `iteration_fail_rate` | Share of failed iterations | Ratio | `{scenario=...}` |
+| `step_fail_rate` | Share of failed step runs (`failed` / `count` of the step), whatever the kind of error | Ratio | `{scenario=...}` `{step=...}` |
 | `iteration_` + `min` `mean` `p50` `p90` `p95` `p99` `max` | Latency of a whole scenario iteration, including Think time (e.g. `iteration_p95`) | Duration | `{scenario=...}` |
 | `iteration_active_` + the same statistics | Same, without Think time | Duration | `{scenario=...}` |
 | `requests` | Number of requests | Number | `{scenario=...}` `{step=...}` |
@@ -484,9 +485,10 @@ Inside the quotes everything is literal, and `\"` and `\\` are escapes (the othe
 - `rps{scenario=...}` is the requests of that scenario divided by the elapsed time of the run. It is a useful floor for a mix, since it catches a scenario that silently stopped running (`rps{scenario=checkout}>50`). `rps` cannot be filtered by step.
 - When no scenario matches `{scenario=...}` the result is `no matching scenario`, and when the scenario has no step statistics yet it is `no data`; both count as not met. For a scenario whose steps made no requests, latencies and ratios have `no data`, while `requests` and `rps` are 0. When `Plan.AbortOn` reads a run in progress, only steps that have finished at least once are counted: the requests of a step whose first run is still going are not included yet.
 - **When the target or data is missing, the threshold counts as not met** (a typo in a step name, zero requests, no `ttfb_` records, etc.), so that a misconfiguration or a test that did not run is not treated as a success.
-- `error_rate` is the share of requests that ended in a transport-level error (timeout, connection refused, DNS failure and so on). A failed `Expect*` check is not counted as a request error: it fails the step with `expect_mismatch`, which is listed in the step's errors, and it reaches `iteration_fail_rate` when the scenario returns that error.
+- `error_rate` is the share of requests that ended in a transport-level error (timeout, connection refused, DNS failure and so on). A failed `Expect*` check is not counted as a request error: it fails the step with `expect_mismatch`, which is listed in the step's errors and counted by `step_fail_rate`, and it reaches `iteration_fail_rate` only when the scenario returns that error.
+- `step_fail_rate` without `{step=...}` counts the runs of all steps together (of the whole run, or of one scenario), so a rarely run step weighs little in it; select the step to give it its own limit. A step that never finished a run has no data.
 - HTTP 4xx/5xx are not in `error_rate` either. View them with `http_4xx_rate` / `http_5xx_rate`.
-- To fail a run on wrong responses, return the step's error from the scenario (`return u.Step(...)`, or `return err` after it) and put a threshold on `iteration_fail_rate`, for example `iteration_fail_rate<1%`.
+- To fail a run on wrong responses, put a threshold on `step_fail_rate`, for example `step_fail_rate{step=order}<0.1%`. It also sees a step whose error the scenario ignored. To judge whole iterations instead, return the step's error from the scenario (`return u.Step(...)`, or `return err` after it) and use `iteration_fail_rate`.
 - In the open model, an arrival that comes in while `MaxUsers` is full is dropped, not waited for, and a dropped arrival leaves no latency sample. When you use `corrected_*` thresholds, add `dropped<1` so that a run that dropped arrivals cannot pass on the latencies of the arrivals that did run.
 
 ### Stopping a run early (`Plan.AbortOn`) (implemented)
@@ -505,7 +507,7 @@ AbortOn: []jotaro.AbortRule{
 - `When` uses the threshold syntax above (`report.ParseThreshold`), but it describes the state to **stop at**, not the state to accept: `http_5xx_rate>50%` aborts once more than half of the requests got a 5xx. A malformed `When` makes `Run` fail before any load is sent; so does a value that can never be meant (`NaN`, `Inf`, a negative value, a ratio above 100%: `error_rate>500%` could never fire).
 - It is evaluated every second against the whole run so far (not a sliding window), the same way `Report.Check` reads a finished report. Percentiles are therefore the approximate ones of an incremental aggregation. Nothing counts as holding while there is no data yet.
 - `For` is how long the condition must hold without a break (0: at the first evaluation where it holds). A few seconds keep one early failure from stopping a run whose statistics have not settled.
-- Mind which metric sees the failure: `error_rate` counts transport-level errors only, so an HTTP error status needs `http_5xx_rate` / `http_4xx_rate`, and wrong responses (`Expect*`) need `iteration_fail_rate`.
+- Mind which metric sees the failure: `error_rate` counts transport-level errors only, so an HTTP error status needs `http_5xx_rate` / `http_4xx_rate`, and wrong responses (`Expect*`) need `step_fail_rate` or `iteration_fail_rate` (for example `step_fail_rate{step=login}>50%`).
 - On abort, no new iterations start and the running ones get `Grace`, counted from the abort. `Run` returns the partial report (and finishes `Plan.Raw`) together with an error that wraps `jotaro.ErrAborted`; test for it with `errors.Is(err, jotaro.ErrAborted)`. If `Plan.Progress` is set, a line `aborted: <rule> (at <time>)` is written to it.
 
 ### Not supported

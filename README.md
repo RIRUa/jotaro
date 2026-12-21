@@ -208,6 +208,7 @@ jotaro export -format csv -o series.csv raw.jsonl        # per-second counts and
 | `error_rate` | Share of requests that ended in a transport-level error: timeout, connection refused, DNS failure and so on (`1%` or `0.01`). A failed `Expect*` check is not included |
 | `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx |
 | `iteration_fail_rate` | Share of failed iterations |
+| `step_fail_rate` | Share of failed step runs: the step returned an error of any kind, such as a failed `Expect*` check, or panicked |
 | `iteration_min` … `iteration_max`, `iteration_active_min` … `iteration_active_max` | Latency of a whole scenario iteration, with / without Think time (filter with `{scenario=...}`) |
 | `requests` `rps` `dropped` | Number of requests / requests per second / number of dropped arrivals |
 
@@ -219,7 +220,7 @@ When the target or the data is missing, the threshold counts as not met, so that
 
 Two things to know when you choose thresholds:
 
-- `error_rate` is the share of requests that ended in a transport-level error (timeout, connection refused, DNS failure and so on). A failed `Expect*` check is not counted as a request error: it fails the step with `expect_mismatch`, which is listed in the step's errors, and it reaches `iteration_fail_rate` when the scenario returns that error. To fail a run on wrong responses, return the step's error from the scenario (as in the example above) and set `iteration_fail_rate<1%`; use `http_5xx_rate` / `http_4xx_rate` for HTTP error statuses.
+- `error_rate` is the share of requests that ended in a transport-level error (timeout, connection refused, DNS failure and so on). A failed `Expect*` check is not counted as a request error: it fails the step with `expect_mismatch`, which is listed in the step's errors and counted by `step_fail_rate`, and it reaches `iteration_fail_rate` only when the scenario returns that error. To fail a run on wrong responses, set `step_fail_rate<1%` (or `step_fail_rate{step=order}<0.1%` for one step), which also works when the scenario ignores the error and goes on; use `http_5xx_rate` / `http_4xx_rate` for HTTP error statuses.
 - In the open model, when `MaxUsers` is full an arrival is dropped instead of waited for, and a dropped arrival leaves no latency sample. When you use `corrected_*` thresholds, add `dropped<1` so that a run that dropped arrivals cannot pass on the latencies of the arrivals that did run.
 
 ## Guides
