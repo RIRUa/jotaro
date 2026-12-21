@@ -126,6 +126,8 @@ You can also set `MaxUsers` (the cap on concurrency in the open model; an arriva
 
 To stop a run as soon as the server is clearly broken, set `AbortOn`, for example `AbortOn: []jotaro.AbortRule{{When: "http_5xx_rate>50%", For: 5 * time.Second}}`. `When` uses the threshold syntax but describes the state to stop at; it is checked every second against the whole run so far, and `For` is how long it must hold. Running iterations get `Grace` to finish, then `Run` returns the partial report together with an error that satisfies `errors.Is(err, jotaro.ErrAborted)`.
 
+The result records what was run: the plan, the target without credentials, the versions and how the run ended. Add your own facts with `Labels`, for example `Labels: map[string]string{"commit": "abc123", "env": "staging"}` (see [`docs/result.md`](docs/result.md)).
+
 ### 3. Output the results
 
 <!-- doccheck: before var rep *report.Report -->

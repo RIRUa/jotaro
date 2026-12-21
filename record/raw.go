@@ -39,6 +39,8 @@ type Raw struct {
 	Iterations []IterationRecord
 	// Health is the health of the load generator. nil if there are no records.
 	Health []HealthPoint
+	// Meta describes what was run. nil if unknown, such as in data written by an older version.
+	Meta *Meta
 }
 
 // Types for output. One per line, told apart by type.
@@ -54,6 +56,7 @@ type rawMeta struct {
 	Dropped   int        `json:"dropped"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	ElapsedNS int64      `json:"elapsed_ns"`
+	Meta      *Meta      `json:"meta,omitempty"`
 }
 
 // rawRequest is the line form of Record. Durations are nanoseconds (the _ns fields),
@@ -156,10 +159,10 @@ func newRawEncoder(w io.Writer) *rawEncoder {
 	return &rawEncoder{bw: bw, enc: enc}
 }
 
-func (e *rawEncoder) meta(open bool, dropped int, startedAt time.Time, elapsed time.Duration) error {
+func (e *rawEncoder) meta(open bool, dropped int, startedAt time.Time, elapsed time.Duration, m *Meta) error {
 	return e.enc.Encode(rawMeta{
 		Type: "meta", Version: RawVersion, Open: open, Dropped: dropped,
-		StartedAt: utcPtr(startedAt), ElapsedNS: ns(elapsed),
+		StartedAt: utcPtr(startedAt), ElapsedNS: ns(elapsed), Meta: m,
 	})
 }
 
@@ -197,7 +200,7 @@ func (e *rawEncoder) health(h HealthPoint) error {
 // It returns an error if writing fails; what was written until then stays in w.
 func WriteRaw(w io.Writer, raw *Raw) error {
 	e := newRawEncoder(w)
-	if err := e.meta(raw.Open, raw.Dropped, raw.StartedAt, raw.Elapsed); err != nil {
+	if err := e.meta(raw.Open, raw.Dropped, raw.StartedAt, raw.Elapsed, raw.Meta); err != nil {
 		return err
 	}
 	for _, r := range raw.Requests {
@@ -296,9 +299,12 @@ func (raw *Raw) addLine(line json.RawMessage) error {
 		if m.Version < 1 || m.Version > RawVersion {
 			return fmt.Errorf("unsupported raw version %d (want 1..%d)", m.Version, RawVersion)
 		}
-		// A stream written by RawWriter has two meta lines (see RawWriter); the last one wins.
+		// A stream written by RawWriter has several meta lines (see RawWriter); the last one wins.
 		raw.Open, raw.Dropped = m.Open, m.Dropped
 		raw.StartedAt, raw.Elapsed = derefTime(m.StartedAt), time.Duration(m.ElapsedNS)
+		if m.Meta != nil {
+			raw.Meta = m.Meta.Clone()
+		}
 	case "request":
 		var q rawRequest
 		if err := json.Unmarshal(line, &q); err != nil {

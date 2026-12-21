@@ -125,6 +125,11 @@ type Plan struct {
 	// Run then returns the report of the run up to that point (and writes Plan.Raw) together with an error
 	// that wraps ErrAborted. If Progress is set, a line saying why is written to it.
 	AbortOn []AbortRule
+
+	// Labels is free-form information about the run, such as the commit of the system under test or the
+	// name of the environment. It is written to Report.Meta, the result file and the raw data as it is,
+	// so do not put secrets in it.
+	Labels map[string]string
 }
 
 // Weighted is a scenario with its share in Plan.Scenarios.
@@ -323,10 +328,12 @@ func run(ctx context.Context, p Plan, rt http.RoundTripper) (*report.Report, err
 	// The other observers see the same records: the raw data writer (Plan.Raw), which writes each record
 	// to the output at once, and the progress counter (Plan.Progress). AbortOn reads the Aggregator.
 	agg := report.NewAggregator(start)
+	meta := p.meta(timeout, grace)
 	obs := fanout{agg}
 	var rw *record.RawWriter
 	if p.Raw != nil {
 		rw = record.NewRawWriter(p.Raw, p.Arrival != nil, start)
+		rw.SetMeta(meta)
 		obs = append(obs, rw)
 	}
 	var prog *progress
@@ -385,6 +392,7 @@ func run(ctx context.Context, p Plan, rt http.RoundTripper) (*report.Report, err
 		r.runClosed()
 	}
 	elapsed := time.Since(start)
+	canceled := ctx.Err() != nil
 	if stopAbort != nil {
 		stopAbort()
 	}
@@ -400,12 +408,22 @@ func run(ctx context.Context, p Plan, rt http.RoundTripper) (*report.Report, err
 		}
 	}
 	healthPoints := health.stop()
+	switch {
+	case abortReason != "":
+		meta.Outcome, meta.AbortReason = record.OutcomeAborted, abortReason
+	case canceled:
+		meta.Outcome = record.OutcomeCanceled
+	default:
+		meta.Outcome = record.OutcomeCompleted
+	}
 
 	rep := agg.Report(elapsed)
 	rep.Open = p.Arrival != nil
 	rep.Dropped = r.col.Dropped()
 	rep.Health = healthPoints
+	rep.Meta = meta
 	if rw != nil {
+		rw.SetMeta(meta)
 		if err := rw.Close(rep.Dropped, elapsed, healthPoints); err != nil {
 			return rep, errors.Join(abortErr, fmt.Errorf("jotaro: failed to write raw data: %w", err))
 		}

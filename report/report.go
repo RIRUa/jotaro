@@ -168,6 +168,9 @@ type Report struct {
 	Series []SeriesPoint
 	// Health is the per-second health of the load generator since StartedAt. Only set when the run was done with Run.
 	Health []record.HealthPoint
+	// Meta describes what was run. nil if unknown: Run sets it, and results of older versions and those
+	// of BuildReport do not have it.
+	Meta *record.Meta
 }
 
 // RPS is the number of requests per second.
@@ -196,6 +199,7 @@ func FromRaw(raw *record.Raw) *Report {
 		rep.StartedAt = wallUTC(raw.StartedAt)
 	}
 	rep.Health = raw.Health
+	rep.Meta = raw.Meta.Clone()
 	return rep
 }
 

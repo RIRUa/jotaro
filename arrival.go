@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -29,6 +30,9 @@ type rate struct {
 	n   int
 	per time.Duration
 }
+
+// String describes the arrival as the call that makes it, such as "Rate(10, 1s)".
+func (r rate) String() string { return fmt.Sprintf("Rate(%d, %s)", r.n, r.per) }
 
 // validate rejects counts below 1, non-positive periods, and rates so high
 // that the spacing between arrivals would round down to 0ns.
@@ -63,6 +67,11 @@ func Ramp(from, to int, per, over time.Duration) Arrival {
 type ramp struct {
 	from, to  int
 	per, over time.Duration
+}
+
+// String describes the arrival as the call that makes it, such as "Ramp(1, 10, 1s, 30s)".
+func (r ramp) String() string {
+	return fmt.Sprintf("Ramp(%d, %d, %s, %s)", r.from, r.to, r.per, r.over)
 }
 
 // validate rejects negative counts, a ramp that is 0 at both ends (it would never arrive),
@@ -190,6 +199,15 @@ func (st Stage) count() int {
 		}
 	}
 	return lo + 1
+}
+
+// String describes the stages, such as "Stages({Rate(10, 1s), 30s}, {Rate(20, 1s), 1m0s})".
+func (s stagedArrival) String() string {
+	parts := make([]string, len(s.stages))
+	for i, st := range s.stages {
+		parts[i] = fmt.Sprintf("{%v, %s}", st.Arrival, st.For)
+	}
+	return "Stages(" + strings.Join(parts, ", ") + ")"
 }
 
 // validate requires at least one stage, and a non-nil Arrival and a positive For on every stage.

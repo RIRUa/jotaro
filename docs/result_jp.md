@@ -115,6 +115,31 @@ if err := rep.WriteJSON(f); err != nil {
 - 空の集合は `null` ではなく `[]` / `{}` で出す（読む側が分岐しなくて済む）。
 - 追加で `rps` を出す（`Requests.Count / Elapsed`）。リクエストの集計は、分布を `latency` / `ttfb` / `corrected` / `dns` / `connect` / `tls` の 6 つ、件数を `conn_new` / `conn_reused` で持つ。
 
+### 実行情報（`meta`）（実装済み）
+
+`Run` は何を実行したかを `Report.Meta`（`record.Meta`）に記録する。1 か月後でも、その結果が何を測ったものか分かる。集計済みの JSON（省略可能な最上位の `meta` オブジェクト）、生データ、`merge`、各レポートに引き継がれる。version 3 に後から足した項目なので version は上げておらず、`meta` が無い結果はこれまでどおり読める。
+
+```json
+"meta": {
+  "jotaro_version": "v0.2.0",
+  "go_version": "go1.25.1", "os": "linux", "arch": "amd64", "gomaxprocs": 8,
+  "base_url": "https://staging.example.com",
+  "model": "user_stages",
+  "plan": { "duration_ns": 60000000000, "user_stages": [{ "target": 100, "for_ns": 30000000000 }],
+            "timeout_ns": 30000000000, "grace_ns": 30000000000 },
+  "scenarios": [{ "name": "browse", "weight": 7 }, { "name": "checkout", "weight": 3 }],
+  "outcome": "aborted",
+  "abort_reason": "http_5xx_rate>50% for 5s (at 12.004s)",
+  "labels": { "commit": "abc123", "env": "staging" }
+}
+```
+
+- `model` は `users`、`user_stages`、`arrival` のいずれか。`plan` には `users`、または `start_users` と `user_stages`、または `arrival`（`Rate(10, 1s)` など）と `max_users` が入る。`timeout_ns`、`grace_ns`、`max_users` は既定値を適用した実際の値。0 や不明の項目は省略する。
+- `outcome` は `completed`、`aborted`（`AbortOn`。`abort_reason` が付く）、`canceled`（`Run` に渡したコンテキストが終了した）。強制終了された実行の生データには無い。
+- `labels` は `Plan.Labels`。テスト対象のコミットなど、自由な文字列。そのまま書き出すので、秘密情報は入れない。
+- `Plan.BaseURL` のユーザー情報部分（`user:password@`）は取り除く。クエリ文字列のトークンなど、ほかの部分はそのまま書く。生データのリクエスト URL はこの処理の対象外。
+- `jotaro_version` はプログラムのビルド情報から取る。記録されていない場合（jotaro のリポジトリ内でのビルドなど）は省略する。
+
 ### HTML レポート（実装済み）
 
 `Report.WriteHTML(w io.Writer) error` で、外部に依存しない 1 枚の HTML を書き出せる（`report/html.go` / `report/report.html.tmpl`）。
@@ -131,7 +156,7 @@ if err := rep.WriteHTML(f); err != nil {
 - `html/template` で生成するので、シナリオ名やステップ名は自動でエスケープされる。
 - CSS は埋め込み、JS・グラフのライブラリ・外部リソースは使わない（グラフはインラインの SVG）。ライト／ダークは OS の設定に従う。
 - ページは `<html lang="en">` を宣言する（表示は英語）。開始時刻（UTC）をヘッダーと `<title>` に出すので、複数のレポートを見分けられる。開始時刻が不明なときは、どちらにも出さない。
-- 内容: サマリー（負荷のモデル `closed` / `open` を含む）、ステータス・エラーの内訳、レイテンシ（p50〜max の棒）、`corrected`（オープンモデル、つまり `Arrival` のときのみ）、TTFB、シナリオ別のイテレーション時間とステップ別の表（`failures` 列に各ステップの失敗理由）。レポートに時系列があるときは、続けて 1 秒ごとのタイムラインとして、インラインの SVG 折れ線グラフを出す: リクエスト数・エラー・5xx、レイテンシ p50 / p95 / p99、同時実行数、接続、DNS / connect / TLS の時間、負荷生成側のゴルーチン数と CPU。
+- 内容: 実行情報（`meta`: 負荷、対象、結末、ラベル、バージョン。テキストのサマリーの先頭にも出る）、サマリー（負荷のモデル `closed` / `open` を含む）、ステータス・エラーの内訳、レイテンシ（p50〜max の棒）、`corrected`（オープンモデル、つまり `Arrival` のときのみ）、TTFB、シナリオ別のイテレーション時間とステップ別の表（`failures` 列に各ステップの失敗理由）。レポートに時系列があるときは、続けて 1 秒ごとのタイムラインとして、インラインの SVG 折れ線グラフを出す: リクエスト数・エラー・5xx、レイテンシ p50 / p95 / p99、同時実行数、接続、DNS / connect / TLS の時間、負荷生成側のゴルーチン数と CPU。
 - 表示用の値は `Print` と同じ書式（`fmtDur`）。ナノ秒の無損失な値は JSON を使う。
 - サンプル: `go run ./examples/checkout -format html -o report.html`（`-rate 30` で `Rate` モデル）。
 
@@ -154,6 +179,7 @@ jotaro merge -format html -o report.html a.json b.json
 | `P50`〜`P99` | ヒストグラムを足して求め直す（**相対誤差 1% 以内**） |
 | シナリオ・ステップ | 名前で突き合わせ。並びは最初に現れた順 |
 | `Open` が揃っていない | エラー（モデルが違う結果は混ぜられない） |
+| `meta` | 全入力で同じ項目は残し、違う項目は省略する。`outcome` は最も悪いもの（`aborted`、次に `canceled`）で、異なる `abort_reason` は連結する。`labels` は全入力に共通のラベル、`input_labels` は入力ごとのラベル |
 
 - **ヒストグラム**: 各 `latency` に対数バケット（DDSketch 方式、相対誤差 1%）を持たせた（JSON の `buckets`: バケット番号 → 件数）。バケットは足し算で結合できるので、何台分でも順序に関係なく同じ結果になる。全記録から作ったレポート（`BuildReport`、`FromRaw`）の `P50`〜`P99` は nearest-rank の正確な値。逐次集計したもの（`Run`。`Plan.Raw` の有無は問わない）と、結合したものは近似になる。
 - **サイズ**: バケットの数は分布の広がりで決まる（件数には比例しない）。10 万件・裾の重い分布で 1 つの `latency` あたり数百バケット。
@@ -186,12 +212,12 @@ jotaro check -raw -t 'p95<200ms' raw.jsonl                    # 直接判定も�
 
 ライブラリでは `record.WriteRaw(w, *record.Raw)` / `record.RawWriter`（逐次書き出し）/ `record.ReadRaw(r)` / `report.FromRaw(*record.Raw)`。書き出した生データから再集計した結果は、件数・エラー・時系列が `Run` が返した `Report` と一致する。違うのは `P50`〜`P99` だけで、`Run` は逐次集計、`FromRaw` は正確に計算するため、差は 1% 以内。`report` / `merge` / `check` / `compare` の `-raw` で読める。`export`（後述）は常に生データを読む。生データでないもの（集計済みの結果）を `-raw` や `export` に渡すとエラーになる。
 
-- `meta` 行（`type` が `meta`）は実行全体の情報を持つ: `version`（`RawVersion`、現在 `1`）/ `open` / `dropped` / `started_at` / `elapsed_ns`。`record.WriteRaw` は全部を先頭の 1 行に書く。`Run` は最初に 1 行（`open`、`started_at`）を書き、最後に最終的な `dropped` と `elapsed_ns` を持つ 2 行目を書く（後述）。`request` / `step` / `iteration` / `health` の行はその間と後に続く。
+- `meta` 行（`type` が `meta`）は実行全体の情報を持つ: `version`（`RawVersion`、現在 `1`）/ `open` / `dropped` / `started_at` / `elapsed_ns`。`record.WriteRaw` は全部を先頭の 1 行に書く。`Run` は最初に `meta` 行（`open`、`started_at`、実行情報の `meta`）を書き、最後に最終的な `dropped`、`elapsed_ns`、結末を持つ行を書く（後述）。`request` / `step` / `iteration` / `health` の行はその間と後に続く。
 - 時間は集計の JSON と同じく**ナノ秒の整数**（`_ns`）。時刻は UTC の RFC 3339。0・空のフィールドは省く（`code`、`err`、`dns_ns`、`scheduled` など。読むときは 0・空に戻る）。
 - `request` は `Record` と同じ内容: `scenario` / `step` / `user_id` / `iteration` / `method` / `url` / `code` / `err` / `scheduled` / `start` / `latency_ns` / `conn` / `dns_ns` / `connect_ns` / `tls_ns` / `ttfb_ns` / `bytes_out` / `bytes_in`。`step` は `StepRecord`、`iteration` は `IterationRecord`、`health` は `HealthPoint` と同じ。
 - `ReadRaw` は知らない `type` の行を読み飛ばす（新しい版が行を足しても、古い読み手が壊れない）。`meta` が無くても読める（実行時間は記録から求める）。
 - 集計済みの JSON（`ReadJSON`）に生データを渡すと、先頭の `meta` 行が `version: 1` の JSON として読めてしまう。`ReadJSON` は JSON の後ろに別のデータが続くとエラーにするので、`-raw` の付け忘れは「生データなら `-raw` を使う」というエラーになる。逆に、集計済みの結果を `-raw` や `export` に渡した場合もエラーになる。
-- `Run` は生データを実行中に少しずつ書く（`record.RawWriter`）。記録は届くたびに書くので、リクエスト数が増えてもメモリは一定。そのため行は到着順（`request` / `step` / `iteration` が混ざる）で、最後に `health` が続く。先頭に `meta` 行（`open`、`started_at`）を書き、最後に最終的な `dropped` と `elapsed_ns` を持つ 2 つ目の `meta` 行を書く。`ReadRaw` は同じ項目では最後の値を採る。バッファは記録を書いてから最大 1 秒以内にフラッシュするので、ファイルを `tail -f` などで追えるし、途中で落ちても失うのは最大で 1 秒分ほど。途中で落ちたときも読めるファイルが残る。最後の行が途中で切れていても `ReadRaw` はそれより前の記録を返し、`Raw.Truncated` を立てる（実行時間は記録から求める）。このとき `jotaro report` / `merge` / `check` / `compare` の `-raw` と `export` は stderr に警告を出す。末尾以外の壊れた行は従来どおりエラー。
+- `Run` は生データを実行中に少しずつ書く（`record.RawWriter`）。記録は届くたびに書くので、リクエスト数が増えてもメモリは一定。そのため行は到着順（`request` / `step` / `iteration` が混ざる）で、最後に `health` が続く。先頭に `meta` 行（`open`、`started_at`、`meta`）を書き、最後に最終的な `dropped`、`elapsed_ns`、結末を持つ `meta` 行をもう 1 つ書く。`ReadRaw` は同じ項目では最後の値を採る。バッファは記録を書いてから最大 1 秒以内にフラッシュするので、ファイルを `tail -f` などで追えるし、途中で落ちても失うのは最大で 1 秒分ほど。途中で落ちたときも読めるファイルが残る。最後の行が途中で切れていても `ReadRaw` はそれより前の記録を返し、`Raw.Truncated` を立てる（実行時間は記録から求める）。このとき `jotaro report` / `merge` / `check` / `compare` の `-raw` と `export` は stderr に警告を出す。末尾以外の壊れた行は従来どおりエラー。
 - 実行中に書くので、中断・キャンセルされた実行でも、そこまでに書いた分が残る。
 - 書き出しに失敗しても、`Run` は集計した `Report` を返す（`error` も同時に返す）。
 
@@ -389,6 +415,8 @@ jotaro compare [-raw] [-max-p95-regression <パーセント>] <base.json> <new.j
 ```
 
 基準の結果から新しい結果へ何が変わったかを表にして出す。全体の `rps` と、全体および両方にあるステップ（シナリオ名とステップ名で突き合わせ）ごとの `p50` / `p95` / `p99` / `error_rate`。どちらかにデータが無い指標は出さない。CHANGE 列は相対的な変化で、`worse` / `better` が向きを示す（`rps` は高いほうが良い）。`error_rate` は 5 章と同じで、通信レベルのエラーだけ。
+
+両方の結果に `meta` があり、プランやシナリオの配分が違う場合、またはどちらかが中断・キャンセルされた場合は、表の前に `warning:` の行を出す。警告は終了コードを変えない。
 
 `-max-p95-regression <パーセント>` を付けると、どれかの p95（全体またはステップ）がその割合より悪化したとき終了コード 1 になり、該当ごとに `FAIL ...` の行を出す。合否を決めるのは p95 だけで、ほかの行は読むためのもの。差が統計的に有意かどうかの検定はしない。`-raw` を付けると、両方の入力を生データとして読む。ライブラリでは `report.Compare(base, cur)` が `Comparison` を返す（`Print`、`Violations(maxPct)`）。終了コードは、`0`、`1`（上限を超える悪化、または入力が読めない）、`2`（使い方の誤り）。
 
