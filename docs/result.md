@@ -65,6 +65,8 @@ Report
 | `Errors` | Breakdown of transport-level errors (per `ErrKind`). Failed `Expect*` checks are not in it (they are in the `Errors` of the step) |
 | `BytesIn` / `BytesOut` | Body bytes (headers are not included): `BytesIn` is the response body after decompression and `BytesOut` the request body, so neither is wire traffic; see [`tuning.md`](tuning.md#bytes_in-and-bytes_out) |
 
+One `Do()` is one request, unless it follows redirects: then every round trip is a request of its own, under the same step and scenario, with its own method, URL, status, bytes, latency and phases. A `302` followed by a `200` counts as two requests (one `3xx`, one `2xx`). Only the first of them takes the scheduled arrival time of the open model. If the chain fails (too many redirects, or `User.Client.CheckRedirect` returns an error), the last round trip made carries the error. With `NoRedirect()` or `Plan.Redirects: jotaro.NoRedirects` the 3xx response is the only request. Requests sent with `User.Client` directly are not recorded.
+
 ### `ErrKind` (kinds of failure)
 
 | Value | Meaning |
