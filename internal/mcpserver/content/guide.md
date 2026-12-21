@@ -157,6 +157,8 @@ In the open model arrivals keep their pace even when the server slows down, and 
 
 Other `Plan` fields: `MaxUsers` (concurrency cap in the open model, default 1000; arrivals beyond it are counted as dropped), `Timeout` (per request, default 30s), `Grace` (wait for running iterations after `Duration`, default 30s), `Raw` (an `io.Writer` for raw JSON Lines data), `Progress` (an `io.Writer` such as `os.Stderr` that gets one progress line per second during the run), `MetricsAddr` (such as `":9090"`; serves live Prometheus metrics at `/metrics` during the run), `AbortOn` (`[]jotaro.AbortRule{{When: "http_5xx_rate>50%", For: 5 * time.Second}}` stops the run early once the condition has held for `For`; `Run` then returns the partial report and an error that satisfies `errors.Is(err, jotaro.ErrAborted)`, so do not treat that error as a failure to build the plan).
 
+`Transport` configures the HTTP transport that all users share. It is called once with a prepared `*http.Transport` (pool already sized for the plan). If requests fail with `certificate signed by unknown authority` (kind `tls`) against a staging server, trust its CA there: `Transport: func(tr *http.Transport) { tr.TLSClientConfig = &tls.Config{RootCAs: pool} }` (or `InsecureSkipVerify: true`, only for a throwaway test server). Also: `tr.Proxy = nil` ignores `HTTP_PROXY`, `tr.ForceAttemptHTTP2 = false` forces HTTP/1.1, `tr.DisableKeepAlives = true` opens a connection per request. `RoundTripper` replaces the transport entirely (cannot be set together with `Transport`).
+
 `Stages` ends when the stages end; set `Duration` to the sum of every stage's `For`.
 
 ## Output and thresholds

@@ -124,6 +124,33 @@ if err != nil && !errors.Is(err, jotaro.ErrAborted) {
 
 そのほか、`MaxUsers`（オープンのときの同時実行数の上限。上限に達しているときに来た到着は、待たされず実行もされずにドロップとして数える。ドロップがあるとテキストのレポートに `warning:` の行が出る）、`Timeout`（1 リクエストの上限）、`Grace`（`Duration` 後に実行中のイテレーションを待つ時間）、`Raw`（生データの書き出し先）、`Progress`（`os.Stderr` などの `io.Writer`。実行中、1 秒ごとに `12s/60s rps=480 p95=38ms err=0.2% 5xx=31.0% fail=31.2%` のような 1 行を書き出す。`err` は通信エラーだけの割合で、`5xx` は 5xx の応答の割合、`fail` は `Expect*` の失敗などで失敗したイテレーションの割合。`5xx`・`fail`・`dropped` は 0 の間は出さない）、`MetricsAddr`（たとえば `":9090"`。実行中の状態を Prometheus のテキスト形式で `/metrics` に公開し、Grafana などで実行中に見られる。依存は増えず、`Run` が返ると止まる）を指定できます。
 
+全ユーザーが共有する HTTP トランスポートを設定するには（社内 CA やクライアント証明書、プロキシ、HTTP/1.1 のみ、keep-alive、dialer）、`Transport` を指定します。`Run` は、接続プールをプランに合わせて調整済みのトランスポートを渡して 1 回だけ呼ぶので、必要な項目だけを変えます。
+
+```go
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+
+	"github.com/RIRUa/jotaro"
+)
+
+// trustInternalCA はプランが社内 CA を信頼するようにする。
+func trustInternalCA(p *jotaro.Plan, pool *x509.CertPool) {
+	p.Transport = func(tr *http.Transport) {
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool} // 社内 CA を信頼する
+		tr.Proxy = nil                                  // HTTP_PROXY を使わない
+		tr.ForceAttemptHTTP2 = false                    // HTTP/1.1 のみ
+	}
+}
+
+func main() { trustInternalCA(&jotaro.Plan{}, x509.NewCertPool()) }
+```
+
+トレーシングのラッパーを挟むなど、トランスポートを丸ごと差し替えるときは、代わりに `RoundTripper` を指定します（両方は指定できません）。この場合、接続プールの調整は呼び出し側の責任です。接続の各区間は、リクエストがその context のまま `*http.Transport` に届くときだけ計測されます。
+
 サーバーが明らかに壊れたら早めに止めたいときは `AbortOn` を指定します。例: `AbortOn: []jotaro.AbortRule{{When: "http_5xx_rate>50%", For: 5 * time.Second}}`。`When` は閾値と同じ書き方ですが、「止める状態」を表します。1 秒ごとに、ここまでの実行全体に対して判定し、`For` はその状態が途切れず続くべき時間です。実行中のイテレーションは `Grace` まで待たれ、その後 `Run` は途中までのレポートと、`errors.Is(err, jotaro.ErrAborted)` を満たすエラーを一緒に返します。
 
 ### 3. 結果を出す

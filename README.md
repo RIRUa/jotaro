@@ -124,6 +124,33 @@ To repeat a sequence of stages (for example three waves), use `jotaro.RepeatUser
 
 You can also set `MaxUsers` (the cap on concurrency in the open model; an arrival that comes in while the cap is reached is not run and not waited for, but counted as dropped, and the text report prints a `warning:` line when that happened), `Timeout` (the limit for a single request), `Grace` (how long to wait for running iterations after `Duration`), `Raw` (where to write raw data), `Progress` (an `io.Writer`, such as `os.Stderr`, that gets one line per second while the run is in progress, e.g. `12s/60s rps=480 p95=38ms err=0.2% 5xx=31.0% fail=31.2%`; `err` is the share of transport-level errors only, `5xx` the share of 5xx responses and `fail` the share of failed iterations such as a failed `Expect*` check, and `5xx`, `fail` and `dropped` are left out while they are zero), and `MetricsAddr` (for example `":9090"`: serve the state of the run so far at `/metrics` in the Prometheus text format, so Grafana and similar tools can chart it during the run; it needs no extra dependency and stops when `Run` returns).
 
+To configure the HTTP transport that all users share (an internal CA or a client certificate, the proxy, HTTP/1.1 only, keep-alive, the dialer), set `Transport`. `Run` calls it once with the transport it has prepared, whose connection pool is already sized for the plan, so change only what you need:
+
+```go
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+
+	"github.com/RIRUa/jotaro"
+)
+
+// trustInternalCA makes a plan trust an internal CA.
+func trustInternalCA(p *jotaro.Plan, pool *x509.CertPool) {
+	p.Transport = func(tr *http.Transport) {
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool} // trust an internal CA
+		tr.Proxy = nil                                  // ignore HTTP_PROXY
+		tr.ForceAttemptHTTP2 = false                    // HTTP/1.1 only
+	}
+}
+
+func main() { trustInternalCA(&jotaro.Plan{}, x509.NewCertPool()) }
+```
+
+To replace the transport entirely, for example with a tracing wrapper, set `RoundTripper` instead (the two cannot be set together). Sizing its connection pool is then your job, and the connection phases are measured only when the requests end up in an `*http.Transport` with their context.
+
 To stop a run as soon as the server is clearly broken, set `AbortOn`, for example `AbortOn: []jotaro.AbortRule{{When: "http_5xx_rate>50%", For: 5 * time.Second}}`. `When` uses the threshold syntax but describes the state to stop at; it is checked every second against the whole run so far, and `For` is how long it must hold. Running iterations get `Grace` to finish, then `Run` returns the partial report together with an error that satisfies `errors.Is(err, jotaro.ErrAborted)`.
 
 ### 3. Output the results

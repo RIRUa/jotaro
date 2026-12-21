@@ -115,6 +115,7 @@ jotaro.Run(ctx, jotaro.Plan{
 - `Plan.Progress`（`io.Writer`）: 1 秒ごとに `12s/60s rps=480 p95=38ms err=0.2% 5xx=31.0% fail=31.2%` のような 1 行を書く（`5xx`・`fail`・`dropped` は 0 でない間だけ）。軽いカウンタと専用のヒストグラムで数えるので（`progress.go`）、`Plan.Raw` の有無でコストは変わらない。
 - `Plan.MetricsAddr`（たとえば `":9090"`）: 集計器のスナップショットを Prometheus のテキスト形式で `/metrics` に公開する（`metrics.go`）。テキストは自前で書くので `client_golang` の依存は増えない。ラベルはステータスクラスとエラーの種類だけで、レイテンシは固定バケットのヒストグラムではなく分位点の summary。サーバーは `Run` が返ると止まり、アドレスが不正なら、リクエストを送る前に失敗する。
 - `Plan.AbortOn`: 上を参照。
+- `Plan.Transport` と `Plan.RoundTripper`（`transport.go`）: フックは準備済みのトランスポートを受け取るので、プールの大きさは何もしなくても正しく、フックが設定した dialer も接続の追跡で包まれる。呼び出しの前に、`Clone` が ALPN の一覧に残す `h2` を取り除くので、HTTP/2 を切る設定が効く。`RoundTripper` はトレーシングなどのラッパー向けにトランスポートを差し替えるもので、そのまま使う。両方を指定するとフックが黙って無視されるため、同時には指定できない。
 
 ### ユーザーごとのデータ（Feeder）
 
@@ -176,6 +177,7 @@ Feeder はシナリオの外で作り、クロージャで共有する（`User` 
 | `jotaro` | `scenario.go` `user.go` `step.go` | `Scenario` / `User` / `Step`（`Think`、panic の回復を含む） |
 | | `request.go` `response.go` `exec.go` | リクエスト記述とビルダー、`httptrace` つきの実行、エラー分類 |
 | | `run.go` | `Plan` / `Run` / `Weighted`（`Users` / `UserStages` / `Arrival` の各モデル。重みつきの混合は `Scenarios`。`Plan.Raw` で生データを逐次書く） |
+| | `transport.go` | 1 回の実行で全ユーザーが共有するトランスポート（`Plan.Transport`、`Plan.RoundTripper`） |
 | | `abort.go` | `AbortRule` / `ErrAborted` と、`Plan.AbortOn` を支える 1 秒ごとの監視 |
 | | `progress.go` | 1 秒ごとの進捗の 1 行（`Plan.Progress`）と、記録を複数のオブザーバーへ配る処理 |
 | | `metrics.go` | 自前で書いた `/metrics`（`Plan.MetricsAddr`） |

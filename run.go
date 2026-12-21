@@ -69,6 +69,36 @@ type Plan struct {
 	// After Duration has passed, no new iterations are started.
 	Duration time.Duration
 
+	// Transport, if not nil, configures the HTTP transport that all users share: TLS (an internal CA, a
+	// client certificate, InsecureSkipVerify), the proxy, the protocol, keep-alive, the dialer and so on.
+	// Run calls it once, before any request, with the transport it has prepared: a clone of
+	// http.DefaultTransport whose idle connection pool (MaxIdleConns, MaxIdleConnsPerHost) is already sized
+	// for the plan. Change only what you need:
+	//
+	//	Transport: func(tr *http.Transport) {
+	//		tr.TLSClientConfig = &tls.Config{RootCAs: pool}
+	//		tr.Proxy = nil
+	//	},
+	//
+	// Assign a new TLSClientConfig, as above: the prepared transport may have none. Replacing it keeps
+	// HTTP/2 enabled. To use HTTP/1.1 only, set tr.ForceAttemptHTTP2 = false.
+	//
+	// A DialContext set here is used and the connections are still counted. With DialTLSContext the
+	// connection counts fall back to what net/http reports, which can understate new connections.
+	//
+	// It cannot be set together with RoundTripper.
+	Transport func(*http.Transport)
+	// RoundTripper, if not nil, is used for every request instead of the transport Run prepares, for
+	// example to wrap one with tracing or request signing. It is shared by all users, so it must be safe for
+	// concurrent use. Run neither changes nor closes it, so sizing its connection pool is the caller's job
+	// (the defaults of http.Transport keep only 2 idle connections per host).
+	//
+	// The connection phases (DNS, connect, TLS, TTFB) and the connection counts come from net/http/httptrace.
+	// They are measured when the requests end up in an *http.Transport with the request's context, and are
+	// empty otherwise. Without the tracking of Run's own transport the count of new connections can be
+	// lower than the number opened.
+	RoundTripper http.RoundTripper
+
 	// Timeout is the limit for a single request. 0 means 30 seconds.
 	Timeout time.Duration
 	// Grace is how long to wait for running iterations to finish after Duration.
@@ -202,6 +232,8 @@ func (p Plan) validate() error {
 		return errors.New("jotaro: Plan.MaxUsers must be at least 0")
 	case p.Duration <= 0:
 		return errors.New("jotaro: Plan.Duration must be positive")
+	case p.Transport != nil && p.RoundTripper != nil:
+		return errors.New("jotaro: Plan.Transport and Plan.RoundTripper cannot be set together")
 	}
 	if _, err := parseAbortRules(p.AbortOn); err != nil {
 		return err
@@ -274,6 +306,7 @@ func newTransport() *http.Transport {
 // Flow of a run:
 //
 //  1. validate the Plan, and clone the default Transport so connections are not shared with other code
+//     (then apply Plan.Transport), unless Plan.RoundTripper replaces it
 //  2. start the health sampler, then run the closed (Users or UserStages) or open (Arrival) loop until Duration ends
 //  3. wait up to Grace for running iterations, then cancel them
 //  4. build the report. Records are folded into histograms as they arrive (percentiles are approximate, within 1%
@@ -286,7 +319,7 @@ func Run(ctx context.Context, p Plan) (*report.Report, error) {
 	return run(ctx, p, nil)
 }
 
-// run is Run with a seam for tests: a non-nil rt is used instead of the transport that Run prepares, so a
+// run is Run with a seam for tests: a non-nil rt is used instead of the transport of the plan, so a
 // test can serve a plan from memory (see fakeServer in the tests) without sockets, which lets it run
 // inside a testing/synctest bubble on a fake clock. Run itself always passes nil.
 func run(ctx context.Context, p Plan, rt http.RoundTripper) (*report.Report, error) {
@@ -298,12 +331,9 @@ func run(ctx context.Context, p Plan, rt http.RoundTripper) (*report.Report, err
 
 	tr := rt
 	if tr == nil {
-		t := newTransport()
-		trackDials(t)
-		t.MaxIdleConns = p.maxConcurrency() * 2
-		t.MaxIdleConnsPerHost = p.maxConcurrency()
-		defer t.CloseIdleConnections()
-		tr = t
+		var closeTransport func()
+		tr, closeTransport = p.runTransport()
+		defer closeTransport()
 	}
 
 	// stopCtx: whether new iterations may be started.

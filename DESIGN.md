@@ -115,6 +115,7 @@ Watching a run while it is in progress (all optional, all fed by the same stream
 - `Plan.Progress` (an `io.Writer`): one line per second, such as `12s/60s rps=480 p95=38ms err=0.2% 5xx=31.0% fail=31.2%` (`5xx`, `fail` and `dropped` only while they are not zero). It uses a light counter and its own histogram (`progress.go`), so it costs the same with and without `Plan.Raw`.
 - `Plan.MetricsAddr` (for example `":9090"`): serves the aggregator's snapshot at `/metrics` in the Prometheus text format (`metrics.go`). The text is written by hand, so no `client_golang` dependency is added; the labels are only the status class and the error kind; the latency is a summary of quantiles, not a fixed-bucket histogram. The server stops when `Run` returns, and a bad address fails the run before any request.
 - `Plan.AbortOn`: see above.
+- `Plan.Transport` and `Plan.RoundTripper` (`transport.go`): the hook receives the prepared transport, so the pool sizing stays correct by default and the dial tracking also wraps a dialer it sets. Before the call, the `h2` that `Clone` leaves in the ALPN list is removed, so that turning HTTP/2 off works. `RoundTripper` replaces the transport for wrappers such as tracing; it is used as it is. The two cannot be set together, because the hook would be silently ignored.
 
 ### Per-user data (Feeder)
 
@@ -176,6 +177,7 @@ The library has four packages. The entry point for users is `jotaro` (the side t
 | `jotaro` | `scenario.go` `user.go` `step.go` | `Scenario` / `User` / `Step` (including `Think` and panic recovery) |
 | | `request.go` `response.go` `exec.go` | Request description and builder, execution with `httptrace`, error classification |
 | | `run.go` | `Plan` / `Run` / `Weighted` (the `Users`, `UserStages` and `Arrival` models; `Scenarios` for a weighted mix; `Plan.Raw` streams raw data) |
+| | `transport.go` | The transport shared by the users of a run (`Plan.Transport`, `Plan.RoundTripper`) |
 | | `abort.go` | `AbortRule` / `ErrAborted` and the once-a-second watcher behind `Plan.AbortOn` |
 | | `progress.go` | The once-a-second progress line (`Plan.Progress`) and the fan-out of records to several observers |
 | | `metrics.go` | The hand-written `/metrics` endpoint (`Plan.MetricsAddr`) |
