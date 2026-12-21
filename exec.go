@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -58,11 +59,16 @@ func (s *schedSlot) take() time.Time {
 	return t
 }
 
+// isAbsoluteURL reports whether path is used as it is instead of being joined to the base URL.
+func isAbsoluteURL(path string) bool {
+	return strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://")
+}
+
 // resolve turns a request path into a full URL.
 // Absolute http(s) URLs pass through, an empty path means the base URL itself,
 // and anything else is joined to the base URL with exactly one slash.
 func (e *executor) resolve(path string) string {
-	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+	if isAbsoluteURL(path) {
 		return path
 	}
 	if path == "" {
@@ -84,6 +90,12 @@ func (e *executor) do(r *Request) *Response {
 
 	if err := checkRawQuery(r.Spec.Path); err != nil {
 		return &Response{err: err}
+	}
+
+	// Without a base URL a relative path has no scheme or host, so it could never be sent. It is a mistake in
+	// the test code, not a failure of the target, so it is not recorded as a request.
+	if e.baseURL == "" && !isAbsoluteURL(r.Spec.Path) {
+		return &Response{err: fmt.Errorf("jotaro: cannot send %s %q: Plan.BaseURL is empty and the path is not an absolute http or https URL", r.Spec.Method, r.Spec.Path)}
 	}
 
 	url := withQuery(e.resolve(r.Spec.Path), r.Spec.Query)

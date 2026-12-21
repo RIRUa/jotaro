@@ -105,8 +105,6 @@ func run() error {
 		Scenario: newScenario(cfg),
 		BaseURL:  srv.URL,
 		Duration: *duration,
-		// Every visitor is slow on purpose, so the cap is generous; "dropped" tells if it was ever hit.
-		MaxUsers: 2000,
 		Timeout:  5 * time.Second,
 		Grace:    15 * time.Second,
 	}
@@ -114,6 +112,8 @@ func run() error {
 		plan.Users = *users
 	} else {
 		plan.Arrival = profile(*rate, *duration)
+		// Every visitor is slow on purpose, so the cap is generous; "dropped" tells if it was ever hit.
+		plan.MaxUsers = 2000
 	}
 	if *rawOut != "" {
 		file, err := os.Create(*rawOut)
