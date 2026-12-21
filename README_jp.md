@@ -203,13 +203,15 @@ jotaro export -format csv -o series.csv raw.jsonl        # 毎秒の件数とパ
 
 | 指標 | 意味 |
 |---|---|
-| `min` `mean` `p50` `p90` `p95` `p99` `max` | リクエストのレイテンシ（`200ms`、`1.5s`） |
+| `min` `mean` `p50` `p90` `p95` `p99` `max` と任意の `p<数値>` | リクエストのレイテンシ（`200ms`、`1.5s`） |
 | 上の頭に `corrected_` `ttfb_` `dns_` `connect_` `tls_` | CO 補正後 / TTFB / DNS / TCP / TLS の時間 |
 | `error_rate` | 通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合（`1%` または `0.01`）。`Expect*` の失敗は含まない |
 | `http_4xx_rate` `http_5xx_rate` | HTTP 4xx / 5xx の割合 |
 | `iteration_fail_rate` | 失敗したイテレーションの割合 |
 | `iteration_min` 〜 `iteration_max`、`iteration_active_min` 〜 `iteration_active_max` | シナリオ 1 周ぶんのレイテンシ（Think を含む / 含まない。`{scenario=...}` で絞り込み） |
 | `requests` `rps` `dropped` | リクエスト数 / 毎秒のリクエスト数 / ドロップされた到着の数 |
+
+`p<数値>` には `p99.9<1s` のように 0 より大きく 100 未満の任意のパーセンタイルを書けます。p50 / p90 / p95 / p99 以外はヒストグラムから計算します（誤差 1% 以内）。
 
 リクエストの指標は、`{scenario=checkout}` でシナリオ 1 つ（そのシナリオの全リクエスト。ステップの統計を合わせたもので、パーセンタイルは 1% 以内の近似値）に、`{step=login}` でステップ 1 つに絞れます。`rps{scenario=checkout}>50` は、そのシナリオの毎秒のリクエスト数の下限として使えます。
 

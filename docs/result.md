@@ -444,7 +444,7 @@ Exit code 1 if any threshold is not met. If a threshold is malformed or the file
 
 | Metric | Meaning | Value | Filter |
 |---|---|---|---|
-| `min` `mean` `p50` `p90` `p95` `p99` `max` | Request latency | Duration (`200ms`, `1.5s`) | `{scenario=...}` `{step=...}` |
+| `min` `mean` `p50` `p90` `p95` `p99` `max`, and any `p<number>` | Request latency | Duration (`200ms`, `1.5s`) | `{scenario=...}` `{step=...}` |
 | The above prefixed with `corrected_` `ttfb_` `dns_` `connect_` `tls_` | After CO correction / TTFB / DNS / TCP / TLS (e.g. `corrected_p99`) | Duration | `{scenario=...}` `{step=...}` |
 | `error_rate` | Share of requests that ended in a transport-level error (of the number of requests). `Expect*` failures are not included | `1%` or `0.01` | `{scenario=...}` `{step=...}` |
 | `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx | Ratio | `{scenario=...}` `{step=...}` |
@@ -454,6 +454,17 @@ Exit code 1 if any threshold is not met. If a threshold is malformed or the file
 | `requests` | Number of requests | Number | `{scenario=...}` `{step=...}` |
 | `rps` | Requests per second (with `{scenario=...}`, the requests of that scenario divided by the elapsed time of the run) | Number | `{scenario=...}` |
 | `dropped` | Number of dropped arrivals | Number | Overall only |
+
+#### Percentiles
+
+`p<number>` accepts any percentile above 0 and below 100 (`p75`, `p99.9`, `p99.99`), also with a prefix (`corrected_p99.9`, `ttfb_p99.9`, `iteration_p99.9`). Use `max` for the 100th.
+
+- `p50` / `p90` / `p95` / `p99` are the stored values, exact where the report is exact.
+- Every other percentile is computed from the histogram (`buckets`), so it is **approximate (within 1% relative error)**, even for a result built from raw data. Nothing new is stored in the JSON.
+- A result without a histogram (version 1 JSON) reports "no data", which counts as not met.
+- With fewer than 1,000 observations `p99.9` is the same observation as `max` (for `p99.99`, fewer than 10,000).
+- The text summary and the HTML latency bars show `p99.9` from 1,000 observations. The tables do not.
+- In Go: `Latency.Percentile(99.9)`.
 
 #### Accepted values
 

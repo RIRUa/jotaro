@@ -30,7 +30,7 @@ func TestPercentileWithinAlpha(t *testing.T) {
 	}
 	for _, p := range []int{50, 90, 95, 99, 100} {
 		want := time.Duration(p*10) * time.Millisecond // exact nearest-rank value
-		if got := h.Percentile(p); !within(got, want, Alpha) {
+		if got := h.Percentile(float64(p)); !within(got, want, Alpha) {
 			t.Errorf("p%d = %v, want %v ± %.0f%%", p, got, want, Alpha*100)
 		}
 	}
@@ -98,9 +98,30 @@ func TestPercentileSaturates(t *testing.T) {
 		"max bucket":       {math.MaxInt: 1},
 	} {
 		for _, p := range []int{1, 50, 100} {
-			if got := h.Percentile(p); got != math.MaxInt64 {
+			if got := h.Percentile(float64(p)); got != math.MaxInt64 {
 				t.Errorf("%s: Percentile(%d) = %v, want the largest Duration", name, p, got)
 			}
+		}
+	}
+}
+
+// A decimal percentile is not exact in binary; the rank must not move up because of the rounding error.
+func TestRank(t *testing.T) {
+	for _, c := range []struct {
+		p    float64
+		n    int
+		want int
+	}{
+		{99.9, 1000, 999},
+		{99.99, 10000, 9999},
+		{99.9, 1001, 1000},
+		{99.9, 999, 999},
+		{50, 3, 2},
+		{100, 7, 7},
+		{0, 7, 1},
+	} {
+		if got := Rank(c.p, c.n); got != c.want {
+			t.Errorf("Rank(%v, %d) = %d, want %d", c.p, c.n, got, c.want)
 		}
 	}
 }

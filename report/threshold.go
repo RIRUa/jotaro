@@ -24,7 +24,9 @@ import (
 //
 // The available metrics are:
 //
-//   - Latency: [phase_]statistic. The statistic is one of min / mean / p50 / p90 / p95 / p99 / max.
+//   - Latency: [phase_]statistic. The statistic is one of min / mean / max, or p followed by a percentile
+//     above 0 and below 100 (p50, p95, p99.9, p99.99). p50 / p90 / p95 / p99 are the stored values; the others are
+//     computed from the histogram (see Latency.Percentile), and are "no data" without one (version 1 JSON).
 //     The phase is none (the whole request) / corrected_ (after Coordinated Omission correction) /
 //     ttfb_ / dns_ / connect_ / tls_. Examples: p95, corrected_p99, ttfb_p50
 //   - Ratio: error_rate / http_4xx_rate / http_5xx_rate (all relative to the number of requests),
@@ -103,17 +105,41 @@ var (
 		"connect_":   func(q RequestStats) Latency { return q.Connect },
 		"tls_":       func(q RequestStats) Latency { return q.TLS },
 	}
-	// latencyStats maps a metric suffix to the statistic it reads.
-	latencyStats = map[string]func(l Latency) time.Duration{
-		"min":  func(l Latency) time.Duration { return l.Min },
-		"mean": func(l Latency) time.Duration { return l.Mean },
-		"p50":  func(l Latency) time.Duration { return l.P50 },
-		"p90":  func(l Latency) time.Duration { return l.P90 },
-		"p95":  func(l Latency) time.Duration { return l.P95 },
-		"p99":  func(l Latency) time.Duration { return l.P99 },
-		"max":  func(l Latency) time.Duration { return l.Max },
-	}
 )
+
+// latencyStat reads one statistic of a distribution. ok is false when the distribution cannot answer it.
+type latencyStat func(l Latency) (v time.Duration, ok bool)
+
+// lookupLatencyStat maps a metric suffix ("min", "mean", "max" or "p<number>") to the statistic it reads.
+func lookupLatencyStat(name string) (latencyStat, bool) {
+	switch name {
+	case "min":
+		return func(l Latency) (time.Duration, bool) { return l.Min, l.Count > 0 }, true
+	case "mean":
+		return func(l Latency) (time.Duration, bool) { return l.Mean, l.Count > 0 }, true
+	case "max":
+		return func(l Latency) (time.Duration, bool) { return l.Max, l.Count > 0 }, true
+	}
+	p, ok := parsePercentile(name)
+	if !ok {
+		return nil, false
+	}
+	return func(l Latency) (time.Duration, bool) { return l.Percentile(p) }, true
+}
+
+// parsePercentile reads "p<number>", a plain decimal above 0 and below 100 such as "p99.9".
+// Other spellings that ParseFloat accepts (signs, exponents, "Inf", ".5", "5.") are rejected.
+func parsePercentile(name string) (float64, bool) {
+	digits, ok := strings.CutPrefix(name, "p")
+	if !ok || strings.Trim(digits, "0123456789.") != "" || strings.HasPrefix(digits, ".") || strings.HasSuffix(digits, ".") {
+		return 0, false
+	}
+	p, err := strconv.ParseFloat(digits, 64)
+	if err != nil || p <= 0 || p >= 100 {
+		return 0, false
+	}
+	return p, true
+}
 
 // lookupMetric finds the definition from a metric name.
 func lookupMetric(name string) (metric, bool) {
@@ -156,13 +182,10 @@ func lookupMetric(name string) (metric, bool) {
 		if !ok {
 			continue
 		}
-		if pick, ok := latencyStats[stat]; ok {
+		if pick, ok := lookupLatencyStat(stat); ok {
 			return metric{kind: kindDuration, scope: scopeRequests, req: func(q RequestStats) (float64, bool) {
-				l := part(q)
-				if l.Count == 0 {
-					return 0, false
-				}
-				return float64(pick(l)), true
+				v, ok := pick(part(q))
+				return float64(v), ok
 			}}, true
 		}
 	}
@@ -179,16 +202,13 @@ func iterationLatencyMetric(name string) (metric, bool) {
 	if r, ok := strings.CutPrefix(rest, "active_"); ok {
 		rest, part = r, func(it IterationStats) Latency { return it.Active }
 	}
-	pick, ok := latencyStats[rest]
+	pick, ok := lookupLatencyStat(rest)
 	if !ok {
 		return metric{}, false
 	}
 	return metric{kind: kindDuration, scope: scopeIteration, iter: func(it IterationStats) (float64, bool) {
-		l := part(it)
-		if l.Count == 0 {
-			return 0, false
-		}
-		return float64(pick(l)), true
+		v, ok := pick(part(it))
+		return float64(v), ok
 	}}, true
 }
 

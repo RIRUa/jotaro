@@ -117,7 +117,7 @@ func TestParseThresholdErrors(t *testing.T) {
 		"p95",                           // no operator
 		"p95<",                          // no value
 		"p95<200",                       // no unit
-		"p42<200ms",                     // unknown metric
+		"p100<200ms",                    // unknown metric
 		"error_rate<abc",                // not readable as a ratio
 		"p95{step=login<100ms",          // missing }
 		"p95{step}<100ms",               // not key=value
@@ -673,7 +673,7 @@ func TestParseIterationLatency(t *testing.T) {
 			t.Errorf("%s: %v", expr, err)
 		}
 	}
-	for _, expr := range []string{"iteration_p95{step=a}<1s", "iteration_active_p42<1s", "iteration_<1s", "iteration_p95<5%"} {
+	for _, expr := range []string{"iteration_p95{step=a}<1s", "iteration_active_p100<1s", "iteration_<1s", "iteration_p95<5%"} {
 		if _, err := ParseThreshold(expr); err == nil {
 			t.Errorf("%s: want error", expr)
 		}
