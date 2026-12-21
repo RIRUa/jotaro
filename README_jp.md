@@ -126,6 +126,8 @@ if err != nil && !errors.Is(err, jotaro.ErrAborted) {
 
 サーバーが明らかに壊れたら早めに止めたいときは `AbortOn` を指定します。例: `AbortOn: []jotaro.AbortRule{{When: "http_5xx_rate>50%", For: 5 * time.Second}}`。`When` は閾値と同じ書き方ですが、「止める状態」を表します。1 秒ごとに、ここまでの実行全体に対して判定し、`For` はその状態が途切れず続くべき時間です。実行中のイテレーションは `Grace` まで待たれ、その後 `Run` は途中までのレポートと、`errors.Is(err, jotaro.ErrAborted)` を満たすエラーを一緒に返します。
 
+結果には、何を実行したか（プラン、認証情報を除いた対象、バージョン、終わり方）が記録されます。独自の情報は `Labels` で足せます。例: `Labels: map[string]string{"commit": "abc123", "env": "staging"}`（[`docs/result_jp.md`](docs/result_jp.md) を参照）。
+
 ### 3. 結果を出す
 
 <!-- doccheck: before var rep *report.Report -->

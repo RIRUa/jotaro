@@ -25,6 +25,10 @@ import (
 //     even if every input was exact (see Latency). A distribution that is merged with an empty one is kept as is.
 //     If reports without a histogram (such as version 1 JSON) are mixed in,
 //     a count-weighted average is used (with a larger error).
+//   - Meta keeps the fields that are the same in every input and leaves the others empty (a report without
+//     Meta shares none). The outcome is the worst one (aborted, then canceled), with the distinct abort
+//     reasons joined; "completed" needs every input to be completed. Labels holds the labels that all
+//     inputs share and InputLabels the labels of each input.
 //
 // Reports whose Open differs cannot be mixed, so an error is returned.
 func MergeReports(reps ...*Report) (*Report, error) {
@@ -97,6 +101,7 @@ func MergeReports(reps ...*Report) (*Report, error) {
 	}
 	out.Series = mergeSeries(series, offsets)
 	out.Health = mergeHealth(health, offsets)
+	out.Meta = mergeMeta(reps)
 	for _, sc := range scenarios {
 		out.Scenarios = append(out.Scenarios, *sc)
 	}

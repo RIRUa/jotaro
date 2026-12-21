@@ -1,0 +1,124 @@
+package report
+
+import (
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/RIRUa/jotaro/record"
+)
+
+func metaReport(users int, outcome record.Outcome, labels map[string]string) *Report {
+	return &Report{Meta: &record.Meta{
+		GoVersion: "go1.25", BaseURL: "http://example.test", Model: record.ModelUsers,
+		Plan:      &record.PlanInfo{DurationNS: int64(time.Minute), Users: users},
+		Scenarios: []record.ScenarioInfo{{Name: "s", Weight: 1}},
+		Outcome:   outcome, Labels: labels,
+	}}
+}
+
+func TestMetaRoundTrip(t *testing.T) {
+	rep := metaReport(3, record.OutcomeCompleted, map[string]string{"env": "a"})
+	var buf bytes.Buffer
+	if err := rep.WriteJSON(&buf); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadJSON(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Meta, rep.Meta) {
+		t.Errorf("Meta = %+v, want %+v", got.Meta, rep.Meta)
+	}
+
+	buf.Reset()
+	if err := record.WriteRaw(&buf, &record.Raw{Meta: rep.Meta}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := record.ReadRaw(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := FromRaw(raw).Meta; !reflect.DeepEqual(m, rep.Meta) {
+		t.Errorf("FromRaw Meta = %+v, want %+v", m, rep.Meta)
+	}
+}
+
+func TestMergeMeta(t *testing.T) {
+	a := metaReport(3, record.OutcomeCompleted, map[string]string{"env": "x", "host": "a"})
+	b := metaReport(5, record.OutcomeAborted, map[string]string{"env": "x", "host": "b"})
+	b.Meta.AbortReason = "error_rate>50%"
+	got, err := MergeReports(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := got.Meta
+	if m.Plan != nil || m.BaseURL != "http://example.test" || m.Outcome != record.OutcomeAborted || m.AbortReason != "error_rate>50%" {
+		t.Errorf("Meta = %+v", m)
+	}
+	if !reflect.DeepEqual(m.Labels, map[string]string{"env": "x"}) || len(m.InputLabels) != 2 || m.InputLabels[1]["host"] != "b" {
+		t.Errorf("labels = %v, inputs = %v", m.Labels, m.InputLabels)
+	}
+	if len(a.Meta.Labels) != 2 {
+		t.Errorf("the input was modified: %v", a.Meta.Labels)
+	}
+
+	again, err := MergeReports(got, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(again.Meta.InputLabels); n != 3 {
+		t.Errorf("merging a merged report: %d inputs, want 3", n)
+	}
+
+	unknown, err := MergeReports(a, &Report{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unknown.Meta.Outcome != "" || unknown.Meta.Plan != nil {
+		t.Errorf("with a report without Meta: %+v", unknown.Meta)
+	}
+	none, err := MergeReports(&Report{}, &Report{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if none.Meta != nil {
+		t.Errorf("Meta = %+v, want nil", none.Meta)
+	}
+}
+
+func TestCompareWarnsAboutPlans(t *testing.T) {
+	base := metaReport(10, record.OutcomeCompleted, nil)
+	if w := Compare(base, metaReport(10, record.OutcomeCompleted, nil)).Warnings; w != nil {
+		t.Errorf("same plan: %v", w)
+	}
+	if w := Compare(base, &Report{}).Warnings; w != nil {
+		t.Errorf("unknown plan: %v", w)
+	}
+	var out bytes.Buffer
+	Compare(base, metaReport(500, record.OutcomeAborted, nil)).Print(&out)
+	for _, want := range []string{"different plans (users)", "the new run was aborted"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestMetaInTextAndHTML(t *testing.T) {
+	rep := metaReport(3, record.OutcomeAborted, map[string]string{"commit": "<abc>"})
+	var text, html bytes.Buffer
+	rep.Print(&text)
+	if err := rep.WriteHTML(&html); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"users 3; duration 1m0s", "http://example.test", "aborted"} {
+		if !strings.Contains(text.String(), want) || !strings.Contains(html.String(), want) {
+			t.Errorf("text or HTML lacks %q", want)
+		}
+	}
+	if strings.Contains(html.String(), "<abc>") {
+		t.Error("label is not escaped in HTML")
+	}
+}

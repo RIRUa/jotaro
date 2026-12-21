@@ -115,6 +115,31 @@ if err := rep.WriteJSON(f); err != nil {
 - Empty collections are written as `[]` / `{}` rather than `null` (so readers need no branching).
 - `rps` is additionally written (`Requests.Count / Elapsed`). Request aggregation has six distributions, `latency` / `ttfb` / `corrected` / `dns` / `connect` / `tls`, and the counts `conn_new` / `conn_reused`.
 
+### Run metadata (`meta`) (implemented)
+
+`Run` records what was run in `Report.Meta` (`record.Meta`), so a result still says what it measured a month later. It is carried through the aggregated JSON (the optional top-level `meta` object), raw data, `merge` and the reports. It was added to version 3 later, so the version was not raised, and a result without it is read as before.
+
+```json
+"meta": {
+  "jotaro_version": "v0.2.0",
+  "go_version": "go1.25.1", "os": "linux", "arch": "amd64", "gomaxprocs": 8,
+  "base_url": "https://staging.example.com",
+  "model": "user_stages",
+  "plan": { "duration_ns": 60000000000, "user_stages": [{ "target": 100, "for_ns": 30000000000 }],
+            "timeout_ns": 30000000000, "grace_ns": 30000000000 },
+  "scenarios": [{ "name": "browse", "weight": 7 }, { "name": "checkout", "weight": 3 }],
+  "outcome": "aborted",
+  "abort_reason": "http_5xx_rate>50% for 5s (at 12.004s)",
+  "labels": { "commit": "abc123", "env": "staging" }
+}
+```
+
+- `model` is `users`, `user_stages` or `arrival`. `plan` has `users`, `start_users` and `user_stages`, or `arrival` (such as `Rate(10, 1s)`) and `max_users`. `timeout_ns`, `grace_ns` and `max_users` are the effective values, with the defaults applied. A field that is 0 or unknown is left out.
+- `outcome` is `completed`, `aborted` (`AbortOn`, with `abort_reason`) or `canceled` (the context given to `Run` was done). The raw data of a killed run has none.
+- `labels` is `Plan.Labels`, free-form text such as the commit of the system under test. It is written as it is, so do not put secrets in it.
+- The userinfo part (`user:password@`) of `Plan.BaseURL` is removed. Other parts, such as a token in the query string, are written as they are. The request URLs in raw data are not changed by this.
+- `jotaro_version` comes from the build information of the program. It is left out when that does not record it, such as for a build inside the jotaro repository.
+
 ### HTML report (implemented)
 
 `Report.WriteHTML(w io.Writer) error` writes a single self-contained HTML file (`report/html.go` / `report/report.html.tmpl`).
@@ -131,7 +156,7 @@ if err := rep.WriteHTML(f); err != nil {
 - It is generated with `html/template`, so scenario and step names are escaped automatically.
 - CSS is embedded; no JS, chart library or external resources are used (the charts are inline SVG). Light/dark follows the OS setting.
 - The page declares `<html lang="en">` (its text is English). The start time (UTC) is shown in the header and in `<title>`, so two reports can be told apart; both are left out when the start time is unknown.
-- Contents: summary (including the load model, `closed` / `open`), breakdown of statuses and errors, latency (p50 to max bars), `corrected` (open model only, that is, with `Arrival`), TTFB, per-scenario iteration time and per-step tables (with the failure reasons of each step in `failures`). When the report has a time series, a per-second timeline of inline SVG line charts follows: requests / errors / 5xx, latency p50 / p95 / p99, concurrency, connections, DNS / connect / TLS time, and the goroutines and CPU of the load generator.
+- Contents: what was run (`meta`: load, target, outcome, labels and versions; also at the top of the text summary), summary (including the load model, `closed` / `open`), breakdown of statuses and errors, latency (p50 to max bars), `corrected` (open model only, that is, with `Arrival`), TTFB, per-scenario iteration time and per-step tables (with the failure reasons of each step in `failures`). When the report has a time series, a per-second timeline of inline SVG line charts follows: requests / errors / 5xx, latency p50 / p95 / p99, concurrency, connections, DNS / connect / TLS time, and the goroutines and CPU of the load generator.
 - Displayed values use the same format as `Print` (`fmtDur`). Use JSON for lossless nanosecond values.
 - Sample: `go run ./examples/checkout -format html -o report.html` (`-rate 30` for the `Rate` model).
 
@@ -154,6 +179,7 @@ In the library: `report.MergeReports(reps ...*report.Report) (*report.Report, er
 | `P50`–`P99` | Recomputed by adding the histograms (**within 1% relative error**) |
 | Scenarios and steps | Matched by name. Order is that of first appearance |
 | `Open` differs | Error (results from different models cannot be mixed) |
+| `meta` | Fields equal in every input are kept, the others left out. `outcome` is the worst one (`aborted`, then `canceled`), with the distinct `abort_reason`s joined. `labels` has the labels all inputs share and `input_labels` the labels of each input |
 
 - **Histogram**: each `latency` carries logarithmic buckets (DDSketch style, 1% relative error) (`buckets` in the JSON: bucket number → count). Buckets can be merged by addition, so the result is the same for any number of machines in any order. For a report built from all records (`BuildReport`, `FromRaw`), `P50`–`P99` are exact nearest-rank values; for one built incrementally (`Run`, with or without `Plan.Raw`) and for merged reports they are approximate.
 - **Size**: the number of buckets depends on the spread of the distribution (not proportional to the count). For 100,000 samples of a heavy-tailed distribution, several hundred buckets per `latency`.
@@ -186,12 +212,12 @@ jotaro check -raw -t 'p95<200ms' raw.jsonl                    # direct checks al
 
 In the library: `record.WriteRaw(w, *record.Raw)` / `record.RawWriter` (streaming) / `record.ReadRaw(r)` / `report.FromRaw(*record.Raw)`. Counts, errors and the time series of a result re-aggregated from the written raw data match the `Report` returned by `Run`; only `P50`–`P99` differ, by at most 1%, because `Run` aggregates incrementally while `FromRaw` computes them exactly. `report` / `merge` / `check` / `compare` can read it with `-raw`, and `export` (below) always reads raw data. Passing data that is not raw (an aggregated result) to `-raw` or to `export` is an error.
 
-- A `meta` line (`type` is `meta`) holds information about the whole run: `version` (`RawVersion`, currently `1`) / `open` / `dropped` / `started_at` / `elapsed_ns`. `record.WriteRaw` writes everything in the first line. `Run` writes the first one at the start (`open`, `started_at`) and a second one at the end with the final `dropped` and `elapsed_ns` (see below). `request` / `step` / `iteration` / `health` lines come in between and after.
+- A `meta` line (`type` is `meta`) holds information about the whole run: `version` (`RawVersion`, currently `1`) / `open` / `dropped` / `started_at` / `elapsed_ns`. `record.WriteRaw` writes everything in the first line. `Run` writes `meta` lines at the start (`open`, `started_at`, and `meta`, the run metadata) and at the end, with the final `dropped`, `elapsed_ns` and outcome (see below). `request` / `step` / `iteration` / `health` lines come in between and after.
 - Durations are **integer nanoseconds** (`_ns`), as in the aggregated JSON. Times are RFC 3339 in UTC. Zero / empty fields are omitted (`code`, `err`, `dns_ns`, `scheduled`, etc.; they return to 0 / empty when read).
 - `request` has the same content as `Record`: `scenario` / `step` / `user_id` / `iteration` / `method` / `url` / `code` / `err` / `scheduled` / `start` / `latency_ns` / `conn` / `dns_ns` / `connect_ns` / `tls_ns` / `ttfb_ns` / `bytes_out` / `bytes_in`. `step` is the same as `StepRecord`, `iteration` as `IterationRecord`, and `health` as `HealthPoint`.
 - `ReadRaw` skips lines with an unknown `type` (so old readers do not break if a newer version adds lines). It can read without a `meta` line (the run time is derived from the records).
 - If raw data is passed to the aggregated-JSON reader (`ReadJSON`), the leading `meta` line can be read as `version: 1` JSON. `ReadJSON` returns an error if other data follows the JSON, so forgetting `-raw` produces the error "use `-raw` for raw data". In the other direction, passing an aggregated result to `-raw` or `export` is an error as well.
-- `Run` writes raw data incrementally (`record.RawWriter`): each record is written as it arrives, so memory stays constant however many requests there are. Lines are therefore in arrival order (requests, steps and iterations are interleaved), followed by the `health` lines. The stream starts with a `meta` line (`open`, `started_at`) and ends with a second `meta` line that has the final `dropped` and `elapsed_ns`; `ReadRaw` takes the last value of each field. The buffer is flushed at most one second after a record is written, so the file can be followed live and a run that dies loses at most about a second of records. A run that dies before the end still leaves a readable file: `ReadRaw` returns the records before a cut last line and sets `Raw.Truncated`, and the run time is derived from the records. `jotaro report` / `merge` / `check` / `compare -raw` and `export` print a warning to stderr in that case. A broken line anywhere but the end is still an error.
+- `Run` writes raw data incrementally (`record.RawWriter`): each record is written as it arrives, so memory stays constant however many requests there are. Lines are therefore in arrival order (requests, steps and iterations are interleaved), followed by the `health` lines. The stream starts with `meta` lines (`open`, `started_at`, `meta`) and ends with another one that has the final `dropped`, `elapsed_ns` and outcome; `ReadRaw` takes the last value of each field. The buffer is flushed at most one second after a record is written, so the file can be followed live and a run that dies loses at most about a second of records. A run that dies before the end still leaves a readable file: `ReadRaw` returns the records before a cut last line and sets `Raw.Truncated`, and the run time is derived from the records. `jotaro report` / `merge` / `check` / `compare -raw` and `export` print a warning to stderr in that case. A broken line anywhere but the end is still an error.
 - Because the output is written during the run, an aborted or cancelled run leaves what was written so far.
 - Even if writing fails, `Run` returns the aggregated `Report` (together with an `error`).
 
@@ -389,6 +415,8 @@ jotaro compare [-raw] [-max-p95-regression <percent>] <base.json> <new.json>
 ```
 
 It prints a table of what changed from the base result to the new one: `rps` overall, and `p50` / `p95` / `p99` / `error_rate` overall and for each step that exists in both (matched by scenario and step name; a metric with no data in either run is left out). The CHANGE column is the relative change, and `worse` / `better` marks the direction (for `rps`, higher is better). `error_rate` is the same as in chapter 5: transport-level errors only.
+
+When both results have `meta`, a `warning:` line comes before the table if their plans or scenario mixes differ, or if either run was aborted or canceled. A warning does not change the exit code.
 
 With `-max-p95-regression <percent>`, the exit code is 1 when any p95 (overall or of a step) got worse by more than that percentage, with a `FAIL ...` line for each. Only the p95 is gated; the other rows are for reading. There is no statistical test of whether the difference is significant. With `-raw`, both inputs are read as raw data. In the library: `report.Compare(base, cur)` returns a `Comparison` (`Print`, `Violations(maxPct)`). Exit codes: `0`, `1` (a regression over the limit, or an unreadable input), `2` (usage error).
 

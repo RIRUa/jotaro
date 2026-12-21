@@ -117,6 +117,8 @@ type jsonReport struct {
 	Scenarios []jsonScenario    `json:"scenarios"`
 	Series    []jsonSeriesPoint `json:"series"`
 	Health    []jsonHealthPoint `json:"health"`
+	// Meta is shared with the raw data format (record.Meta). It was added to version 3 later.
+	Meta *record.Meta `json:"meta,omitempty"`
 }
 
 // WriteJSON writes the report to w as JSON. Durations are integer nanoseconds.
@@ -140,6 +142,7 @@ func (r *Report) toJSON() jsonReport {
 		Scenarios: []jsonScenario{}, // use [] instead of null
 		Series:    []jsonSeriesPoint{},
 		Health:    []jsonHealthPoint{},
+		Meta:      r.Meta.Clone(),
 	}
 	for _, sc := range r.Scenarios {
 		js := jsonScenario{
@@ -263,6 +266,7 @@ func (j jsonReport) toReport() *Report {
 		StartedAt: wallUTC(j.StartedAt),
 		Elapsed:   time.Duration(j.ElapsedNS),
 		Requests:  fromJSONRequests(j.Requests),
+		Meta:      j.Meta.Clone(),
 	}
 	for _, js := range j.Scenarios {
 		sc := ScenarioReport{
