@@ -203,13 +203,15 @@ jotaro export -format csv -o series.csv raw.jsonl        # per-second counts and
 
 | Metric | Meaning |
 |---|---|
-| `min` `mean` `p50` `p90` `p95` `p99` `max` | Request latency (`200ms`, `1.5s`) |
+| `min` `mean` `p50` `p90` `p95` `p99` `max`, and any `p<number>` | Request latency (`200ms`, `1.5s`) |
 | The above prefixed with `corrected_` `ttfb_` `dns_` `connect_` `tls_` | After CO correction / TTFB / DNS / TCP / TLS time |
 | `error_rate` | Share of requests that ended in a transport-level error: timeout, connection refused, DNS failure and so on (`1%` or `0.01`). A failed `Expect*` check is not included |
 | `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx |
 | `iteration_fail_rate` | Share of failed iterations |
 | `iteration_min` … `iteration_max`, `iteration_active_min` … `iteration_active_max` | Latency of a whole scenario iteration, with / without Think time (filter with `{scenario=...}`) |
 | `requests` `rps` `dropped` | Number of requests / requests per second / number of dropped arrivals |
+
+`p<number>` accepts any percentile above 0 and below 100, such as `p99.9<1s`; percentiles other than p50 / p90 / p95 / p99 are computed from the histogram (within 1%).
 
 A request metric can be narrowed to one scenario with `{scenario=checkout}` (all its requests, from the merge of its steps; percentiles are approximate, within 1%) or to one step with `{step=login}`; `rps{scenario=checkout}>50` is a floor for the scenario's requests per second.
 

@@ -31,6 +31,8 @@ import (
 // A Report read from JSON keeps the kind of percentiles it was written with.
 // For exact percentiles of a run, write Plan.Raw and aggregate it again with FromRaw.
 //
+// Other percentiles, such as p99.9, are not stored; Percentile computes them from the histogram.
+//
 // A Latency with Count 0 has every other field at 0.
 type Latency struct {
 	// Count is the number of observations.
@@ -46,6 +48,50 @@ type Latency struct {
 
 	// hist is the histogram of the distribution. MergeReports uses it to recompute percentiles.
 	hist histogram.H
+}
+
+// Percentile returns the p-th percentile, for 0 < p <= 100.
+//
+// For 50, 90, 95 and 99 it returns P50, P90, P95 and P99, and for 100 it returns Max. Any other percentile
+// is computed from the histogram, so it is an approximation within 1% relative error (clamped to [Min, Max]),
+// even for a Report built from raw data whose stored percentiles are exact.
+//
+// ok is false when there is nothing to answer from: Count is 0, p is out of range, or p needs the histogram
+// and there is none (for example a Latency read from version 1 JSON).
+func (l Latency) Percentile(p float64) (d time.Duration, ok bool) {
+	// The negated form also rejects NaN.
+	if l.Count == 0 || !(p > 0 && p <= 100) {
+		return 0, false
+	}
+	switch p {
+	case 50:
+		return l.P50, true
+	case 90:
+		return l.P90, true
+	case 95:
+		return l.P95, true
+	case 99:
+		return l.P99, true
+	case 100:
+		return l.Max, true
+	}
+	// A histogram that does not match Count would give the percentile of some other distribution.
+	if l.hist.Total() != l.Count {
+		return 0, false
+	}
+	return min(max(l.hist.Percentile(p), l.Min), l.Max), true
+}
+
+// tailSamples is the number of observations from which a summary shows p99.9. With fewer,
+// its nearest-rank position is the last one, so it would only repeat max.
+const tailSamples = 1000
+
+// tail returns p99.9 when there are enough observations for it to be worth showing.
+func (l Latency) tail() (time.Duration, bool) {
+	if l.Count < tailSamples {
+		return 0, false
+	}
+	return l.Percentile(99.9)
 }
 
 // newLatency summarizes ds without modifying it.
