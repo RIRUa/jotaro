@@ -109,6 +109,7 @@ Paths are relative to `Plan.BaseURL`.
 | `JSON(v)` | JSON body |
 | `Form(url.Values)` | `application/x-www-form-urlencoded` body |
 | `Body(v)` | `[]byte` / `string` / `io.Reader` sent as is (no Content-Type), `url.Values` as form, anything else as JSON |
+| `NoRedirect()` / `FollowRedirect()` | do not follow redirects, so `ExpectStatus(302)` can check one / follow even with `Plan.Redirects: jotaro.NoRedirects`. When followed, every round trip counts as a request |
 
 `Do()` returns a `*Response` (fields `Code`, `Header`, `Body`). Finish the chain with one of:
 
@@ -155,7 +156,7 @@ To run several flows in one plan, set `Scenarios` instead of `Scenario` (exactly
 
 In the open model arrivals keep their pace even when the server slows down, and latency is measured from the scheduled start time (Coordinated Omission correction). Use it to find out how the server behaves under a given request rate; use the closed model for a fixed number of concurrent users.
 
-Other `Plan` fields: `MaxUsers` (concurrency cap in the open model, default 1000; arrivals beyond it are counted as dropped), `Timeout` (per request, default 30s), `Grace` (wait for running iterations after `Duration`, default 30s), `Raw` (an `io.Writer` for raw JSON Lines data), `Progress` (an `io.Writer` such as `os.Stderr` that gets one progress line per second during the run), `MetricsAddr` (such as `":9090"`; serves live Prometheus metrics at `/metrics` during the run), `AbortOn` (`[]jotaro.AbortRule{{When: "http_5xx_rate>50%", For: 5 * time.Second}}` stops the run early once the condition has held for `For`; `Run` then returns the partial report and an error that satisfies `errors.Is(err, jotaro.ErrAborted)`, so do not treat that error as a failure to build the plan).
+Other `Plan` fields: `Redirects` (`jotaro.NoRedirects` makes every request return the 3xx response instead of following it; followed by default), `MaxUsers` (concurrency cap in the open model, default 1000; arrivals beyond it are counted as dropped), `Timeout` (per request, default 30s), `Grace` (wait for running iterations after `Duration`, default 30s), `Raw` (an `io.Writer` for raw JSON Lines data), `Progress` (an `io.Writer` such as `os.Stderr` that gets one progress line per second during the run), `MetricsAddr` (such as `":9090"`; serves live Prometheus metrics at `/metrics` during the run), `AbortOn` (`[]jotaro.AbortRule{{When: "http_5xx_rate>50%", For: 5 * time.Second}}` stops the run early once the condition has held for `For`; `Run` then returns the partial report and an error that satisfies `errors.Is(err, jotaro.ErrAborted)`, so do not treat that error as a failure to build the plan).
 
 `Stages` ends when the stages end; set `Duration` to the sum of every stage's `For`.
 

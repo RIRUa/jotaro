@@ -22,6 +22,8 @@ type executor struct {
 	ctx     context.Context
 	client  *http.Client
 	baseURL string
+	// redirects is Plan.Redirects.
+	redirects Redirects
 
 	// tag is a template record.Record with Scenario, Step, UserID, Iteration and so on filled in.
 	tag record.Record
@@ -71,7 +73,8 @@ func (e *executor) resolve(path string) string {
 	return strings.TrimRight(e.baseURL, "/") + "/" + strings.TrimLeft(path, "/")
 }
 
-// do sends r, reads the whole response body, and hands one record.Record to sink.
+// do sends r, reads the whole response body, and records one record.Record for every round trip:
+// one, or one more for each redirect that is followed.
 //
 // It never returns nil: failures are carried in Response.err so that callers can
 // chain Expect* checks without handling errors at every call.
@@ -86,8 +89,17 @@ func (e *executor) do(r *Request) *Response {
 		return &Response{err: err}
 	}
 
+	mode := r.Spec.Redirects
+	if err := mode.valid(); err != nil {
+		return &Response{err: err}
+	}
+	if mode == RedirectDefault {
+		mode = e.redirects
+	}
+
 	url := withQuery(e.resolve(r.Spec.Path), r.Spec.Query)
-	rec := e.tag
+	x := &exchange{exec: e, rec: e.tag}
+	rec := &x.rec
 	rec.Method = r.Spec.Method
 	rec.URL = url
 	rec.BytesOut = int64(len(r.Spec.Body))
@@ -103,7 +115,7 @@ func (e *executor) do(r *Request) *Response {
 	case rec.Scheduled.IsZero():
 		rec.Scheduled = rec.Start
 	}
-	tr := &tracer{start: rec.Start}
+	x.start = rec.Start
 
 	// An empty body is passed as nil, which net/http treats the same as an empty reader (it sends the
 	// same headers) without the reader.
@@ -112,7 +124,7 @@ func (e *executor) do(r *Request) *Response {
 		body = bytes.NewReader(r.Spec.Body)
 	}
 	httpReq, err := http.NewRequestWithContext(
-		httptrace.WithClientTrace(e.ctx, tr.clientTrace()),
+		httptrace.WithClientTrace(e.ctx, x.clientTrace()),
 		r.Spec.Method, url, body,
 	)
 	if err != nil {
@@ -126,7 +138,8 @@ func (e *executor) do(r *Request) *Response {
 	httpReq.Header.Del("Host")
 
 	resp := &Response{}
-	hr, err := e.client.Do(httpReq)
+	x.setRedirects(mode)
+	hr, err := x.client.Do(httpReq)
 	if err == nil {
 		resp.Code = hr.StatusCode
 		resp.Header = hr.Header
@@ -136,18 +149,23 @@ func (e *executor) do(r *Request) *Response {
 	}
 	rec.Latency = time.Since(rec.Start)
 	rec.BytesIn = int64(len(resp.Body))
-	tr.fill(&rec)
+	x.fill(rec)
 
 	if err != nil {
 		rec.Err = classify(err)
 		resp.err = err
 	}
+	e.emit(*rec)
+	return resp
+}
+
+// emit hands the record of one round trip to the collector, or to sink when there is none.
+func (e *executor) emit(rec record.Record) {
 	if e.col != nil {
 		e.col.AddRequest(rec)
 	} else {
 		e.sink(rec)
 	}
-	return resp
 }
 
 // maxPresize caps the buffer that is allocated up front from a declared Content-Length, so that a target that
@@ -223,6 +241,18 @@ func (t *tracer) clientTrace() *httptrace.ClientTrace {
 		GotFirstResponseByte: func() { t.set(&t.firstByte, true) },
 	}
 	return &t.trace
+}
+
+// restart discards the measured phases and begins the next round trip of a redirect chain at start.
+func (t *tracer) restart(start time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.start = start
+	t.dnsStart, t.dnsEnd = time.Time{}, time.Time{}
+	t.conStart, t.conEnd = time.Time{}, time.Time{}
+	t.tlsStart, t.tlsEnd = time.Time{}, time.Time{}
+	t.firstByte = time.Time{}
+	t.conn = ""
 }
 
 // set records only the first call when overwrite is false.
