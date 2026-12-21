@@ -68,7 +68,7 @@ func (a *latAcc) latency() Latency {
 	if a.n == 0 {
 		return Latency{}
 	}
-	pct := func(p int) time.Duration { return min(max(a.h.Percentile(p), a.min), a.max) }
+	pct := func(p float64) time.Duration { return min(max(a.h.Percentile(p), a.min), a.max) }
 	return Latency{
 		Count: a.n,
 		Min:   a.min,

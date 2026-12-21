@@ -96,12 +96,17 @@ func latencyCells(l Latency) string {
 }
 
 // fmtPercentiles is a one-line summary such as "p50=12ms p90=... max=...", or "-" with no observations.
+// It includes p99.9 when there are enough observations for it (see Latency.tail).
 func fmtPercentiles(l Latency) string {
 	if l.Count == 0 {
 		return "-"
 	}
-	return fmt.Sprintf("p50=%s p90=%s p95=%s p99=%s max=%s",
-		fmtDur(l.P50), fmtDur(l.P90), fmtDur(l.P95), fmtDur(l.P99), fmtDur(l.Max))
+	tail := ""
+	if d, ok := l.tail(); ok {
+		tail = " p99.9=" + fmtDur(d)
+	}
+	return fmt.Sprintf("p50=%s p90=%s p95=%s p99=%s%s max=%s",
+		fmtDur(l.P50), fmtDur(l.P90), fmtDur(l.P95), fmtDur(l.P99), tail, fmtDur(l.Max))
 }
 
 // fmtStatus lists status classes as "2xx=10 5xx=1", sorted by name, or "-" when empty.
