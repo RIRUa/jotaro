@@ -21,6 +21,7 @@ import (
 //	error_rate<1%
 //	p99{step=login}<100ms
 //	iteration_fail_rate{scenario=checkout}<=5%
+//	step_fail_rate{step=order}<0.1%
 //
 // The available metrics are:
 //
@@ -28,15 +29,20 @@ import (
 //     The phase is none (the whole request) / corrected_ (after Coordinated Omission correction) /
 //     ttfb_ / dns_ / connect_ / tls_. Examples: p95, corrected_p99, ttfb_p50
 //   - Ratio: error_rate / http_4xx_rate / http_5xx_rate (all relative to the number of requests),
-//     iteration_fail_rate (relative to the number of iterations)
+//     iteration_fail_rate (relative to the number of iterations),
+//     step_fail_rate (relative to the number of step runs)
 //   - Scenario latency: iteration_[active_]statistic, the time of a whole scenario iteration.
 //     iteration_ includes Think time and iteration_active_ leaves it out. Examples: iteration_p95, iteration_active_p99
 //   - Count: requests / rps / dropped
 //
 // error_rate is the share of requests that ended in a transport-level error (timeout, connection refused,
 // DNS failure and so on). A failed Expect* check is not counted as a request error: it fails the step with
-// expect_mismatch, which is listed in the step's errors, and it reaches iteration_fail_rate when the scenario
-// returns that error. An HTTP error status is counted by http_4xx_rate / http_5xx_rate.
+// expect_mismatch, which is listed in the step's errors, and it is counted by step_fail_rate. It reaches
+// iteration_fail_rate only when the scenario returns that error. An HTTP error status is counted by
+// http_4xx_rate / http_5xx_rate.
+//
+// step_fail_rate is the share of step runs whose function returned an error or panicked, of any kind (StepStats.Failed
+// over StepStats.Count). Unlike iteration_fail_rate it also sees a step whose error the scenario ignored.
 //
 // A step or scenario name that contains a comma, a quote, an unbalanced brace, < or > (or spaces at its ends) is written
 // as a Go double-quoted string: p95{step="list, then order"}<1s. Inside the quotes everything is literal, and \" and \\ are
@@ -49,6 +55,8 @@ import (
 // {step=...} (optionally together with scenario=...). rps is looked at for the whole run or one scenario
 // (requests of the scenario divided by the run's elapsed time), not per step.
 // iteration_fail_rate and the scenario latencies are looked at per scenario with {scenario=...}. dropped is overall only.
+// step_fail_rate is looked at for the whole run (all steps together), for one scenario with {scenario=...}
+// (all its steps together), or for one step with {step=...} (optionally together with scenario=...).
 //
 // A percentile of a scenario is read from the merged histograms of its steps, so it is approximate (within 1%),
 // as after MergeReports, even for a report that was built from raw data.
@@ -79,16 +87,18 @@ const (
 	scopeIteration                    // whole run, or {scenario=...}
 	scopeRate                         // requests per second: whole run, or {scenario=...}
 	scopeGlobal                       // whole run only
+	scopeSteps                        // step runs: whole run, {scenario=...} or {step=...}
 )
 
 // metric is the definition of a metric. It holds only the one function that matches its scope
-// (req for scopeRequests and scopeRate). If ok from req or iter is false, there is no data to aggregate.
+// (req for scopeRequests and scopeRate). If ok from req, iter or step is false, there is no data to aggregate.
 type metric struct {
 	kind  metricKind
 	scope metricScope
 	req   func(q RequestStats) (v float64, ok bool)
 	iter  func(it IterationStats) (v float64, ok bool)
 	glob  func(r *Report) float64
+	step  func(st StepStats) (v float64, ok bool)
 }
 
 // The two tables below build metric names such as "corrected_p95" from a prefix (which distribution)
@@ -136,6 +146,13 @@ func lookupMetric(name string) (metric, bool) {
 				return 0, false
 			}
 			return float64(it.Failed) / float64(it.Count), true
+		}}, true
+	case "step_fail_rate":
+		return metric{kind: kindRatio, scope: scopeSteps, step: func(st StepStats) (float64, bool) {
+			if st.Count == 0 {
+				return 0, false
+			}
+			return float64(st.Failed) / float64(st.Count), true
 		}}, true
 	case "requests":
 		return metric{kind: kindNumber, scope: scopeRequests, req: func(q RequestStats) (float64, bool) {
@@ -660,9 +677,9 @@ func (r *Report) Check(ts ...Threshold) Checks {
 }
 
 // check evaluates one threshold. The metric's scope decides how many results come back:
-// global, iteration and rate metrics give one, and a request metric gives one for the whole run,
+// global and iteration metrics give one, and a request, rate or step metric gives one for the whole run,
 // one for a scenario selected alone ({scenario=...}, the merge of all its steps), or one per matching step
-// when the threshold selects a step.
+// when the threshold selects a step (rps cannot select a step).
 // Anything that cannot be judged (unknown metric, no matching scenario or step, no data)
 // comes back as a failing result with a Note, so a typo in CI cannot pass silently.
 func (r *Report) check(t Threshold) []CheckResult {
@@ -697,6 +714,9 @@ func (r *Report) check(t Threshold) []CheckResult {
 		}
 		v, ok := m.iter(agg)
 		return []CheckResult{judge(t.Scenario, v, ok)}
+
+	case scopeSteps:
+		return r.checkSteps(t, m, judge)
 	}
 
 	// rate turns a request count into a rate over the run's elapsed time (rps); other metrics use the value as it is.
@@ -756,6 +776,41 @@ func (r *Report) check(t Threshold) []CheckResult {
 		return []CheckResult{{Threshold: t, Note: "no matching step"}}
 	}
 	return out
+}
+
+// checkSteps evaluates a step metric. With {step=...} each matching step is judged separately. Without it the
+// runs of all steps (of the whole run, or of the selected scenario) are counted together.
+func (r *Report) checkSteps(t Threshold, m metric, judge func(target string, v float64, ok bool) CheckResult) []CheckResult {
+	var agg StepStats
+	var out []CheckResult
+	matched := false
+	for _, sc := range r.Scenarios {
+		if t.Scenario != "" && sc.Name != t.Scenario {
+			continue
+		}
+		matched = true
+		for _, st := range sc.Steps {
+			switch t.Step {
+			case "":
+				agg.Count += st.Count
+				agg.Failed += st.Failed
+			case st.Name:
+				v, ok := m.step(st)
+				out = append(out, judge(sc.Name+"/"+st.Name, v, ok))
+			}
+		}
+	}
+	if t.Step != "" {
+		if len(out) == 0 {
+			return []CheckResult{{Threshold: t, Note: "no matching step"}}
+		}
+		return out
+	}
+	if t.Scenario != "" && !matched {
+		return []CheckResult{{Threshold: t, Note: "no matching scenario"}}
+	}
+	v, ok := m.step(agg)
+	return []CheckResult{judge(t.Scenario, v, ok)}
 }
 
 // Print writes the results one per line, and the overall outcome at the end.

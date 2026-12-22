@@ -449,6 +449,7 @@ jotaro check -t 'p95<200ms' -t 'error_rate<1%' -t 'p99{step=login}<100ms' result
 | `error_rate` | 通信レベルのエラーで終わったリクエストの割合（リクエスト数に対して）。`Expect*` の失敗は含まない | `1%` または `0.01` | `{scenario=...}` `{step=...}` |
 | `http_4xx_rate` `http_5xx_rate` | HTTP 4xx / 5xx の割合 | 割合 | `{scenario=...}` `{step=...}` |
 | `iteration_fail_rate` | 失敗したイテレーションの割合 | 割合 | `{scenario=...}` |
+| `step_fail_rate` | 失敗したステップ実行の割合（ステップの `failed` / `count`）。エラーの種類は問わない | 割合 | `{scenario=...}` `{step=...}` |
 | `iteration_` + `min` `mean` `p50` `p90` `p95` `p99` `max` | シナリオ 1 周ぶんのレイテンシ（Think を含む。例: `iteration_p95`） | 時間 | `{scenario=...}` |
 | `iteration_active_` + 同じ統計値 | 同上（Think を含まない） | 時間 | `{scenario=...}` |
 | `requests` | リクエスト数 | 数 | `{scenario=...}` `{step=...}` |
@@ -484,9 +485,10 @@ p95{step="say \"hi\""}<1s
 - `rps{scenario=...}` は、そのシナリオのリクエスト数を結果全体の実行時間で割った値で、ミックスの中で止まってしまったシナリオを見つけるための下限（`rps{scenario=checkout}>50`）に使える。`rps` にステップは指定できない。
 - `{scenario=...}` に当たるシナリオが無いときは `no matching scenario`、そのシナリオにステップの統計がまだ無いときは `no data` で、どちらも満たさなかった扱いになる。ステップの統計があってリクエストが 0 件のシナリオでは、レイテンシと割合は `no data`、`requests` と `rps` は 0 として判定する。`Plan.AbortOn` が走行中に読むときは、1 回以上終わったステップだけが対象で、最初の実行がまだ終わっていないステップのリクエストは数えない。
 - **対象が無い・データが無いときは満たさなかった扱い**にする（ステップ名のタイポ、リクエストが 0 件、`ttfb_` の記録が無い、など）。設定の間違いや、動かなかった試験を成功にしないため。
-- `error_rate` は、通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合。`Expect*` の失敗はリクエストのエラーとしては数えない。ステップが `expect_mismatch` で失敗し（ステップのエラーの一覧に出る）、シナリオがそのエラーを返すと `iteration_fail_rate` に反映される。
+- `error_rate` は、通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合。`Expect*` の失敗はリクエストのエラーとしては数えない。ステップが `expect_mismatch` で失敗し（ステップのエラーの一覧に出て、`step_fail_rate` に数えられる）、`iteration_fail_rate` に反映されるのはシナリオがそのエラーを返したときだけ。
+- `{step=...}` の無い `step_fail_rate` は、全ステップ（実行全体、または 1 シナリオ）の実行をまとめて数える。そのため実行回数の少ないステップは影響が小さい。ステップごとの上限を置くにはステップを指定する。1 回も実行が終わっていないステップはデータ無しになる。
 - HTTP 4xx/5xx も `error_rate` に含まない。`http_4xx_rate` / `http_5xx_rate` で別に見る。
-- 誤ったレスポンスで不合格にしたいときは、ステップのエラーをシナリオから返し（`return u.Step(...)`、または、その後で `return err`）、`iteration_fail_rate` にしきい値を置く。たとえば `iteration_fail_rate<1%`。
+- 誤ったレスポンスで不合格にしたいときは、`step_fail_rate` にしきい値を置く。たとえば `step_fail_rate{step=order}<0.1%`。シナリオがエラーを無視したステップも捉える。イテレーション単位で判定する場合は、ステップのエラーをシナリオから返し（`return u.Step(...)`、または、その後で `return err`）、`iteration_fail_rate` を使う。
 - オープンモデルで、`MaxUsers` が満杯のときに来た到着は、待たされずにドロップされ、ドロップされた到着はレイテンシの標本に入らない。`corrected_*` をしきい値に使うときは `dropped<1` を併記する。そうしないと、ドロップが出た走行でも、実行できた到着のレイテンシだけで合格してしまう。
 
 ### 実行を途中で止める（`Plan.AbortOn`）（実装済み）
@@ -505,7 +507,7 @@ AbortOn: []jotaro.AbortRule{
 - `When` は上のしきい値と同じ書き方（`report.ParseThreshold`）だが、「合格とする状態」ではなく**止める状態**を表す。`http_5xx_rate>50%` は、半分より多くのリクエストが 5xx を受けたら止める。`When` の書き方が誤っていると、`Run` は負荷をかける前に失敗する。意味のない値（`NaN`、`Inf`、負の値、100% を超える割合。`error_rate>500%` は決して発火しない）も同様。
 - 1 秒ごとに、ここまでの実行全体に対して判定する（直近の窓ではない）。終わったレポートを `Report.Check` が読むのと同じ方法。そのためパーセンタイルは、逐次集計の近似値になる。まだデータが無いあいだは、成り立っているとは数えない。
 - `For` は、条件が途切れず成り立ち続けるべき時間（0 なら、成り立った最初の判定で止める）。数秒にしておくと、統計が落ち着く前の一時的な失敗で止まらない。
-- どの指標が失敗を捉えるかに注意する。`error_rate` は通信レベルのエラーだけを数えるので、HTTP のエラーステータスには `http_5xx_rate` / `http_4xx_rate`、誤ったレスポンス（`Expect*`）には `iteration_fail_rate` が要る。
+- どの指標が失敗を捉えるかに注意する。`error_rate` は通信レベルのエラーだけを数えるので、HTTP のエラーステータスには `http_5xx_rate` / `http_4xx_rate`、誤ったレスポンス（`Expect*`）には `step_fail_rate` か `iteration_fail_rate` が要る（例: `step_fail_rate{step=login}>50%`）。
 - 止めるときは、新しいイテレーションを始めず、実行中のものには止めた時点から数えて `Grace` だけ待つ。`Run` は途中までのレポート（`Plan.Raw` も書き終える）と、`jotaro.ErrAborted` を包んだエラーを一緒に返す。`errors.Is(err, jotaro.ErrAborted)` で判定する。`Plan.Progress` を指定していれば、`aborted: <ルール> (at <時刻>)` の行を書き出す。
 
 ### 未対応

@@ -208,6 +208,7 @@ jotaro export -format csv -o series.csv raw.jsonl        # 毎秒の件数とパ
 | `error_rate` | 通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合（`1%` または `0.01`）。`Expect*` の失敗は含まない |
 | `http_4xx_rate` `http_5xx_rate` | HTTP 4xx / 5xx の割合 |
 | `iteration_fail_rate` | 失敗したイテレーションの割合 |
+| `step_fail_rate` | 失敗したステップ実行の割合。`Expect*` の失敗など、種類を問わずステップがエラーを返したか、panic したもの |
 | `iteration_min` 〜 `iteration_max`、`iteration_active_min` 〜 `iteration_active_max` | シナリオ 1 周ぶんのレイテンシ（Think を含む / 含まない。`{scenario=...}` で絞り込み） |
 | `requests` `rps` `dropped` | リクエスト数 / 毎秒のリクエスト数 / ドロップされた到着の数 |
 
@@ -219,7 +220,7 @@ jotaro export -format csv -o series.csv raw.jsonl        # 毎秒の件数とパ
 
 しきい値を選ぶときに知っておきたいことが 2 つあります。
 
-- `error_rate` は、通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合です。`Expect*` の失敗はリクエストのエラーとしては数えません。ステップが `expect_mismatch` で失敗し（ステップのエラーの一覧に出ます）、シナリオがそのエラーを返すと `iteration_fail_rate` に反映されます。誤ったレスポンスで不合格にしたいときは、ステップのエラーをシナリオから返し（上の例のとおり）、`iteration_fail_rate<1%` を指定します。HTTP のエラーステータスは `http_5xx_rate` / `http_4xx_rate` で見ます。
+- `error_rate` は、通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合です。`Expect*` の失敗はリクエストのエラーとしては数えません。ステップが `expect_mismatch` で失敗し（ステップのエラーの一覧に出て、`step_fail_rate` に数えられます）、`iteration_fail_rate` に反映されるのはシナリオがそのエラーを返したときだけです。誤ったレスポンスで不合格にしたいときは、`step_fail_rate<1%`（ステップ 1 つなら `step_fail_rate{step=order}<0.1%`）を指定します。シナリオがエラーを無視して先へ進む場合にも効きます。HTTP のエラーステータスは `http_5xx_rate` / `http_4xx_rate` で見ます。
 - オープンモデルで `MaxUsers` が満杯のとき、到着は待たされずにドロップされ、ドロップされた到着はレイテンシの標本に入りません。`corrected_*` をしきい値に使うときは `dropped<1` を併記してください。そうしないと、ドロップが出た走行でも、実行できた到着のレイテンシだけで合格してしまいます。
 
 ## ガイド
