@@ -1,10 +1,12 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/RIRUa/jotaro/internal/histogram"
@@ -120,10 +122,56 @@ type jsonReport struct {
 }
 
 // WriteJSON writes the report to w as JSON. Durations are integer nanoseconds.
+//
+// The output is indented by two spaces, except for the points of series and health, which are written compactly,
+// one point per line. Those two grow with the length of the run, and indented they more than double the size of the file.
 func (r *Report) WriteJSON(w io.Writer) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(r.toJSON())
+	out := r.toJSON()
+	series, health := out.Series, out.Health
+	out.Series, out.Health = []jsonSeriesPoint{}, []jsonHealthPoint{}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	if b, err = fillLines(b, "series", series); err != nil {
+		return err
+	}
+	if b, err = fillLines(b, "health", health); err != nil {
+		return err
+	}
+	_, err = w.Write(append(b, '\n'))
+	return err
+}
+
+// fillLines replaces the empty top-level array called key in the indented JSON doc with items,
+// each written compactly on a line of its own.
+func fillLines[T any](doc []byte, key string, items []T) ([]byte, error) {
+	if len(items) == 0 {
+		return doc, nil
+	}
+	// A JSON string cannot hold a raw newline, and nested keys are indented deeper,
+	// so this matches the top-level key only, whatever the names in the report are.
+	empty := "\n  \"" + key + "\": []"
+	head, tail, found := bytes.Cut(doc, []byte(empty))
+	if !found {
+		return nil, fmt.Errorf("jotaro: write report: no empty %q array to fill", key)
+	}
+	var buf bytes.Buffer
+	buf.Write(head)
+	buf.WriteString(strings.TrimSuffix(empty, "]"))
+	sep := "\n    "
+	for _, item := range items {
+		line, err := json.Marshal(item)
+		if err != nil {
+			return nil, err
+		}
+		buf.WriteString(sep)
+		buf.Write(line)
+		sep = ",\n    "
+	}
+	buf.WriteString("\n  ]")
+	buf.Write(tail)
+	return buf.Bytes(), nil
 }
 
 // toJSON converts the report to its JSON form. Slices that would be nil are left empty here;

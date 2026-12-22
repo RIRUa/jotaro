@@ -107,6 +107,8 @@ if err := rep.WriteJSON(f); err != nil {
 ```
 
 - All durations are **integer nanoseconds** (field names end in `_ns`).
+- The output is indented by two spaces, except that each point of `series` and `health` is written compactly on one line (the values are the same; only the white space differs).
+- The size does not depend on the number of requests but grows with the length of the run, because every second has a point. Measured at 200 requests/s over 5 steps with exponentially distributed latency over reused connections: about **5.9 MB for 1 hour** and 35 MB for 6 hours, which `ReadJSON` reads in about 0.16 s and 0.9 s. Up to v0.1.4, which indented the points too, the same runs took 13 MB and 80 MB. A wider spread of latencies, or new connections (`dns` / `connect` / `tls` histograms), makes each second larger.
 - The top level has `version` (currently `3`, the constant `JSONVersion`). It is raised whenever a compatibility-breaking change is made. `ReadJSON` can read version 1 and later.
   - `3`: added `series` (the per-second time series) and, in `requests`, `dns` / `connect` / `tls` / `conn_new` / `conn_reused`. The connection fields of `series` and `health` (the health of the load generator) were added to version 3 later (JSON without them is read as 0 / empty), so the version was not raised
   - `2`: added `started_at` (start time of the run, RFC 3339) and a `buckets` histogram to each `latency`
