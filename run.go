@@ -46,6 +46,9 @@ type Plan struct {
 	// results by scenario name, so the scenarios of a mix need distinct names.
 	Scenarios []Weighted
 	// BaseURL is prepended to the relative paths of requests (for example "http://localhost:8080").
+	// If it is not empty, it must be an absolute http or https URL with a host. It may be empty when every
+	// request of the scenario uses an absolute URL; a request with a relative path is then not sent, and its
+	// Response carries an error that says so.
 	BaseURL string
 
 	// Users is the number of virtual users running at the same time.
@@ -63,16 +66,17 @@ type Plan struct {
 	StartUsers int
 	// Arrival is how scenarios arrive (e.g. Rate(10, time.Second)). It cannot be set together with Users or UserStages.
 	Arrival Arrival
-	// MaxUsers is the cap on concurrency with Arrival. 0 means 1000.
+	// MaxUsers is the cap on concurrency with Arrival. 0 means 1000. It can only be set together with Arrival.
 	// Arrivals that come in while the cap is reached are not run and are counted as dropped.
 	MaxUsers int
 	// After Duration has passed, no new iterations are started.
 	Duration time.Duration
 
-	// Timeout is the limit for a single request. 0 means 30 seconds.
+	// Timeout is the limit for a single request. 0 means 30 seconds. It must not be negative.
 	Timeout time.Duration
 	// Grace is how long to wait for running iterations to finish after Duration.
 	// Those that exceed it are aborted and recorded as record.ErrCanceled. 0 means 30 seconds.
+	// It must not be negative.
 	Grace time.Duration
 
 	// If Raw is not nil, the raw data is written to it as JSON Lines while the run is in progress, one line per
@@ -186,7 +190,8 @@ func (p Plan) validateScenarios() error {
 }
 
 // validate checks that the Plan is runnable: a scenario is set, exactly one of Users, UserStages and Arrival
-// is given, and Duration is positive. Run calls it first, so a bad Plan fails before any load is sent.
+// is given, Duration is positive, Timeout and Grace are not negative, and BaseURL, if set, is usable.
+// Run calls it first, so a bad Plan fails before any load is sent.
 func (p Plan) validate() error {
 	if err := p.validateScenarios(); err != nil {
 		return err
@@ -200,8 +205,17 @@ func (p Plan) validate() error {
 		return errors.New("jotaro: Plan.Users must be at least 1 (or set Plan.UserStages or Plan.Arrival)")
 	case p.MaxUsers < 0:
 		return errors.New("jotaro: Plan.MaxUsers must be at least 0")
+	case p.MaxUsers > 0 && p.Arrival == nil:
+		return errors.New("jotaro: Plan.MaxUsers can only be set together with Plan.Arrival")
 	case p.Duration <= 0:
 		return errors.New("jotaro: Plan.Duration must be positive")
+	case p.Timeout < 0:
+		return fmt.Errorf("jotaro: Plan.Timeout must not be negative (got %v)", p.Timeout)
+	case p.Grace < 0:
+		return fmt.Errorf("jotaro: Plan.Grace must not be negative (got %v)", p.Grace)
+	}
+	if err := validateBaseURL(p.BaseURL); err != nil {
+		return err
 	}
 	if _, err := parseAbortRules(p.AbortOn); err != nil {
 		return err
@@ -211,6 +225,19 @@ func (p Plan) validate() error {
 		return validateUserStages(p.StartUsers, p.UserStages)
 	case p.Arrival != nil:
 		return p.Arrival.validate()
+	}
+	return nil
+}
+
+// validateBaseURL checks that base is empty or an absolute http(s) URL with a host. An empty one is allowed
+// because a scenario may use only absolute URLs; a relative path is then rejected when the request is made.
+func validateBaseURL(base string) error {
+	if base == "" {
+		return nil
+	}
+	u, err := url.Parse(base) // Parse lowercases the scheme
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("jotaro: Plan.BaseURL must be an absolute http or https URL with a host, such as \"http://localhost:8080\" (got %q)", base)
 	}
 	return nil
 }
