@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
-	"strings"
 )
 
 // Response is the result of a single request.
@@ -106,63 +104,6 @@ func (r *Response) ExpectBodyContains(substr string) error {
 	}
 	if !bytes.Contains(r.Body, []byte(substr)) {
 		return &ExpectError{Got: r.Code, Detail: fmt.Sprintf("body does not contain %q", substr)}
-	}
-	return nil
-}
-
-// JSON extracts the value at path from the JSON body.
-// path is dot-separated; object keys are looked up by name and array
-// elements by index, e.g. "data.items.0.id". An empty path returns the whole body.
-// Numbers come back as float64, as with encoding/json.
-func (r *Response) JSON(path string) (any, error) {
-	if r.err != nil {
-		return nil, r.err
-	}
-	var v any
-	if err := json.Unmarshal(r.Body, &v); err != nil {
-		return nil, fmt.Errorf("jotaro: failed to decode response (status %d): %w", r.Code, err)
-	}
-	if path == "" {
-		return v, nil
-	}
-	for _, key := range strings.Split(path, ".") {
-		switch cur := v.(type) {
-		case map[string]any:
-			next, ok := cur[key]
-			if !ok {
-				return nil, fmt.Errorf("jotaro: JSON path %q: key %q not found", path, key)
-			}
-			v = next
-		case []any:
-			i, err := strconv.Atoi(key)
-			if err != nil || i < 0 || i >= len(cur) {
-				return nil, fmt.Errorf("jotaro: JSON path %q: bad index %q (len %d)", path, key, len(cur))
-			}
-			v = cur[i]
-		default:
-			return nil, fmt.Errorf("jotaro: JSON path %q: cannot descend into %T at %q", path, v, key)
-		}
-	}
-	return v, nil
-}
-
-// ExpectJSON checks that the value at path in the JSON body equals want.
-// Both sides are compared in their JSON form, so ExpectJSON("n", 3) matches {"n": 3}.
-func (r *Response) ExpectJSON(path string, want any) error {
-	got, err := r.JSON(path)
-	if err != nil {
-		if r.err != nil {
-			return err
-		}
-		return &ExpectError{Got: r.Code, Detail: err.Error()[len("jotaro: "):]}
-	}
-	g, _ := json.Marshal(got)
-	w, err := json.Marshal(want)
-	if err != nil {
-		return fmt.Errorf("jotaro: ExpectJSON want is not JSON-encodable: %w", err)
-	}
-	if !bytes.Equal(g, w) {
-		return &ExpectError{Got: r.Code, Detail: fmt.Sprintf("unexpected JSON at %q (want %s, got %s)", path, w, g)}
 	}
 	return nil
 }

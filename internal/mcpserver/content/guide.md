@@ -117,12 +117,12 @@ Paths are relative to `Plan.BaseURL`.
 - `.ExpectStatusIn(codes ...int)`: the status code is one of `codes`
 - `.ExpectHeader(key, want)`: the response header `key` equals `want`
 - `.ExpectBodyContains(substr)`: the body contains `substr`
-- `.ExpectJSON(path, want)`: the value at `path` in the JSON body equals `want` (compared in JSON form, so `ExpectJSON("n", 3)` matches `{"n": 3}`)
+- `.ExpectJSON(path, want)`: the value at `path` in the JSON body equals `want` (compared in JSON form, so `ExpectJSON("n", 3)` matches `{"n": 3}`; numbers are compared exactly)
 - `.Err()`: the network error only (HTTP 4xx/5xx are **not** network errors)
 
 Every `Expect*` returns a `*jotaro.ExpectError` on mismatch (the step fails with `expect_mismatch`), and the network error instead if the request itself failed. Each returns one `error`, so to check several things keep the response: `resp := s.Get("/x").Do(); if err := resp.ExpectStatus(200); err != nil { return err }; return resp.ExpectJSON("data.ok", true)`.
 
-`resp.JSON(path)` returns `(any, error)`: the value at a dot-separated `path` of the JSON body (`"data.items.0.id"`: object keys by name, array elements by index, `""` for the whole body; numbers are `float64`). Use it to pull one value out without declaring a struct, for example a token for the next step.
+`resp.JSON(path)` returns `(any, error)`: the value at a dot-separated `path` of the JSON body (`"data.items.0.id"`: object keys by name, array elements by index, `""` for the whole body; numbers are `float64`, which rounds integers above 2^53). Use it to pull one value out without declaring a struct. To put a value into the next request, such as a token or an ID, use `resp.JSONString(path)` (a string, or a number exactly as written) or `resp.JSONInt(path)` (a whole number as `int64`).
 
 **Always finish with `Decode`, an `Expect*` check, or an explicit check of `Err()`/`Code`.** A bare `s.Get("/x").Do()` records the request but never marks a wrong status as a failure.
 

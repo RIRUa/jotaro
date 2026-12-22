@@ -86,7 +86,7 @@ A small load test that puts the plan-level features together. Seventy percent of
 - `Plan.UserStages`, `RepeatUserStages` and `StartUsers`: two waves of users that go from 5 up to 20 and back
 - `Plan.AbortOn` and `ErrAborted`: stop hitting a broken server, and still print the report of the run up to the abort
 - `Plan.Progress` (one line per second on standard error) and `Plan.MetricsAddr` (a Prometheus `/metrics` endpoint, on only with `-metrics`)
-- `ExpectStatusIn`, `ExpectJSON` and `Response.JSON(path)` to check and read JSON without declaring a struct
+- `ExpectStatusIn`, `ExpectJSON`, `Response.JSONString(path)` and `Response.JSONInt(path)` to check and read JSON without declaring a struct
 - thresholds per scenario (`{scenario=...}`) and for the time of a whole iteration (`iteration_p95`)
 
 The files are the layout to copy: `main.go` (flags, plan, run, save, check), `scenarios.go`, `thresholds.go` and `mock.go`.

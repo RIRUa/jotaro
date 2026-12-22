@@ -62,7 +62,7 @@ var checkout = jotaro.NewScenario("checkout", func(ctx context.Context, u *jotar
 
 - `Do()` は最初、通信エラーのときだけ `error` を返す予定だった。実装では `*Response` を返し、呼び出しをつなげられるようにした（`Do().Decode(&v)`）。通信エラーはレスポンスの中に持たれ、`Err()`、`Decode`、`JSON`、`Expect*` が返す。HTTP 4xx/5xx はステータスとして記録し、Go のエラーにはしない（404 を期待するテストを書けるように）。
 - 期待値の検証は明示的に行い、外れたら `error`（`*ExpectError`）を返す: `ExpectStatus(201)`、`ExpectStatusIn(...)`、`ExpectHeader`、`ExpectBodyContains`、`ExpectJSON(path, want)`。不一致は応答が届いたあとで決まるので、リクエストではなくステップに `expect_mismatch` として記録する（8 章の「`error_rate` が数えるもの」を参照）。
-- レスポンスからの値の取り出しは、`Decode(&v)`（構造体へ）か、`Response.JSON(path)`（`data.items.0.id` のようなドット区切りのパスの値を 1 つ。構造体は要らない）。
+- レスポンスからの値の取り出しは、`Decode(&v)`（構造体へ）か、`Response.JSON(path)`（`data.items.0.id` のようなドット区切りのパスの値を 1 つ。構造体は要らない）。`JSON` は数値を `float64` で返す。`JSONString(path)` と `JSONInt(path)` は正確に読み（2^53 を超える ID）、`ExpectJSON` は数値を正確な 10 進の値で比較する。
 - `fn` が `error` を返すとそのステップは失敗。シナリオを止めるかどうかは、呼び出し側が `return err` するかどうかで決める。
 
 ### `User` が持つもの
