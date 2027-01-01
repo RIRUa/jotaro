@@ -71,7 +71,7 @@ var checkout = jotaro.NewScenario("checkout", func(ctx context.Context, u *jotar
 - After `Do()`, chain `Decode(&v)` (read JSON) or one of the `Expect*` checks
   - `ExpectStatus(code)` / `ExpectStatusIn(codes...)`: the status code
   - `ExpectHeader(key, want)` / `ExpectBodyContains(substr)`: a header value / a substring of the body
-  - `ExpectJSON(path, want)`: the value at a dot path such as `data.items.0.id`. `Response.JSON(path)` returns that value so you can use it in the next request without defining a struct
+  - `ExpectJSON(path, want)`: the value at a dot path such as `data.items.0.id`. `Response.JSON(path)` returns that value so you can use it in the next request without defining a struct. It returns numbers as `float64`, which rounds integers above 2^53, so for IDs use `JSONString(path)` or `JSONInt(path)`, which are exact
   - A failed check returns an error and the step is recorded as `expect_mismatch`. It is not counted as a request error (see `error_rate` under [Threshold syntax](#threshold-syntax))
 - To send several requests at once (a page and its API calls, the widgets of a dashboard), use `s.Parallel(fn1, fn2, ...)` inside the step: it runs the functions concurrently, waits for all of them and returns their errors joined (`errors.Join`). Requests of one step may also be sent from your own goroutines, as long as they finish before the step function returns. `u.Step` and `u.Think` must be called from the scenario goroutine only. `Parallel` does not limit how many requests are in flight
 - `Think` is think time. Scenario time is reported both without and with `Think`
@@ -122,7 +122,7 @@ With `UserStages`, a user that is stopped by a lower target finishes the iterati
 
 To repeat a sequence of stages (for example three waves), use `jotaro.RepeatUserStages(3, stage1, stage2, ...)`; it returns the stages repeated 3 times and can be joined with other stages by `append`. Each round starts from the Target the previous round ended at.
 
-You can also set `MaxUsers` (the cap on concurrency in the open model; an arrival that comes in while the cap is reached is not run and not waited for, but counted as dropped, and the text report prints a `warning:` line when that happened), `Timeout` (the limit for a single request), `Grace` (how long to wait for running iterations after `Duration`), `Raw` (where to write raw data), `Progress` (an `io.Writer`, such as `os.Stderr`, that gets one line per second while the run is in progress, e.g. `12s/60s rps=480 p95=38ms err=0.2% 5xx=31.0% fail=31.2%`; `err` is the share of transport-level errors only, `5xx` the share of 5xx responses and `fail` the share of failed iterations such as a failed `Expect*` check, and `5xx`, `fail` and `dropped` are left out while they are zero), and `MetricsAddr` (for example `":9090"`: serve the state of the run so far at `/metrics` in the Prometheus text format, so Grafana and similar tools can chart it during the run; it needs no extra dependency and stops when `Run` returns).
+You can also set `MaxUsers` (the cap on concurrency in the open model, set only together with `Arrival`; an arrival that comes in while the cap is reached is not run and not waited for, but counted as dropped, and the text report prints a `warning:` line when that happened), `Timeout` (the limit for a single request), `Grace` (how long to wait for running iterations after `Duration`), `Raw` (where to write raw data), `Progress` (an `io.Writer`, such as `os.Stderr`, that gets one line per second while the run is in progress, e.g. `12s/60s rps=480 p95=38ms err=0.2% 5xx=31.0% fail=31.2%`; `err` is the share of transport-level errors only, `5xx` the share of 5xx responses and `fail` the share of failed iterations such as a failed `Expect*` check, and `5xx`, `fail` and `dropped` are left out while they are zero), and `MetricsAddr` (for example `":9090"`: serve the state of the run so far at `/metrics` in the Prometheus text format, so Grafana and similar tools can chart it during the run; it needs no extra dependency and stops when `Run` returns).
 
 To configure the HTTP transport that all users share (an internal CA or a client certificate, the proxy, HTTP/1.1 only, keep-alive, the dialer), set `Transport`. `Run` calls it once with the transport it has prepared, whose connection pool is already sized for the plan, so change only what you need:
 
@@ -137,8 +137,8 @@ import (
 	"github.com/RIRUa/jotaro"
 )
 
-// trustInternalCA makes a plan trust an internal CA.
-func trustInternalCA(p *jotaro.Plan, pool *x509.CertPool) {
+// configureTransport sets the transport of a plan: an internal CA, no proxy, HTTP/1.1 only.
+func configureTransport(p *jotaro.Plan, pool *x509.CertPool) {
 	p.Transport = func(tr *http.Transport) {
 		tr.TLSClientConfig = &tls.Config{RootCAs: pool} // trust an internal CA
 		tr.Proxy = nil                                  // ignore HTTP_PROXY
@@ -146,7 +146,7 @@ func trustInternalCA(p *jotaro.Plan, pool *x509.CertPool) {
 	}
 }
 
-func main() { trustInternalCA(&jotaro.Plan{}, x509.NewCertPool()) }
+func main() { configureTransport(&jotaro.Plan{}, x509.NewCertPool()) }
 ```
 
 To replace the transport entirely, for example with a tracing wrapper, set `RoundTripper` instead (the two cannot be set together). Sizing its connection pool is then your job, and the connection phases are measured only when the requests end up in an `*http.Transport` with their context.
@@ -235,6 +235,7 @@ jotaro export -format csv -o series.csv raw.jsonl        # per-second counts and
 | `error_rate` | Share of requests that ended in a transport-level error: timeout, connection refused, DNS failure and so on (`1%` or `0.01`). A failed `Expect*` check is not included |
 | `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx |
 | `iteration_fail_rate` | Share of failed iterations |
+| `step_fail_rate` | Share of failed step runs: the step returned an error of any kind, such as a failed `Expect*` check, or panicked |
 | `iteration_min` … `iteration_max`, `iteration_active_min` … `iteration_active_max` | Latency of a whole scenario iteration, with / without Think time (filter with `{scenario=...}`) |
 | `requests` `rps` `dropped` | Number of requests / requests per second / number of dropped arrivals |
 
@@ -246,7 +247,7 @@ When the target or the data is missing, the threshold counts as not met, so that
 
 Two things to know when you choose thresholds:
 
-- `error_rate` is the share of requests that ended in a transport-level error (timeout, connection refused, DNS failure and so on). A failed `Expect*` check is not counted as a request error: it fails the step with `expect_mismatch`, which is listed in the step's errors, and it reaches `iteration_fail_rate` when the scenario returns that error. To fail a run on wrong responses, return the step's error from the scenario (as in the example above) and set `iteration_fail_rate<1%`; use `http_5xx_rate` / `http_4xx_rate` for HTTP error statuses.
+- `error_rate` is the share of requests that ended in a transport-level error (timeout, connection refused, DNS failure and so on). A failed `Expect*` check is not counted as a request error: it fails the step with `expect_mismatch`, which is listed in the step's errors and counted by `step_fail_rate`, and it reaches `iteration_fail_rate` only when the scenario returns that error. To fail a run on wrong responses, set `step_fail_rate<1%` (or `step_fail_rate{step=order}<0.1%` for one step), which also works when the scenario ignores the error and goes on; use `http_5xx_rate` / `http_4xx_rate` for HTTP error statuses.
 - In the open model, when `MaxUsers` is full an arrival is dropped instead of waited for, and a dropped arrival leaves no latency sample. When you use `corrected_*` thresholds, add `dropped<1` so that a run that dropped arrivals cannot pass on the latencies of the arrivals that did run.
 
 ## Guides

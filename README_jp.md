@@ -71,7 +71,7 @@ var checkout = jotaro.NewScenario("checkout", func(ctx context.Context, u *jotar
 - `Do()` のあとに `Decode(&v)`（JSON を読む）か、次の `Expect*` のどれかをつなげる
   - `ExpectStatus(code)` / `ExpectStatusIn(codes...)`: ステータスコード
   - `ExpectHeader(key, want)` / `ExpectBodyContains(substr)`: ヘッダーの値 / ボディに含まれる文字列
-  - `ExpectJSON(path, want)`: `data.items.0.id` のようなドット区切りのパスにある値。`Response.JSON(path)` はその値を返すので、構造体を定義せずに次のリクエストへ使える
+  - `ExpectJSON(path, want)`: `data.items.0.id` のようなドット区切りのパスにある値。`Response.JSON(path)` はその値を返すので、構造体を定義せずに次のリクエストへ使える。数値は `float64` で返り、2^53 を超える整数は丸められるため、ID には値が正確な `JSONString(path)` か `JSONInt(path)` を使う
   - 検証に失敗するとエラーを返し、ステップは `expect_mismatch` として記録される。リクエストのエラーとしては数えない（[しきい値の書き方](#しきい値の書き方)の `error_rate` を参照）
 - 複数のリクエストを同時に送る（ページとその API 呼び出し、ダッシュボードの各ウィジェットなど）には、ステップの中で `s.Parallel(fn1, fn2, ...)` を使う。関数を並行に実行してすべての終了を待ち、エラーを `errors.Join` でまとめて返す。同じステップのリクエストは自前の goroutine から送ってもよい（ステップ関数が戻るまでに終わらせること）。`u.Step` と `u.Think` はシナリオの goroutine からだけ呼ぶ。`Parallel` は同時に飛ぶリクエスト数を制限しない
 - `Think` は思考時間。シナリオ時間は、`Think` を除いたものと含めたものの両方が出る
@@ -122,7 +122,7 @@ if err != nil && !errors.Is(err, jotaro.ErrAborted) {
 
 段階の並びを繰り返したいとき（たとえば波を 3 回）は `jotaro.RepeatUserStages(3, stage1, stage2, ...)` を使います。並びを 3 回くり返した段階を返し、`append` で他の段階と連結できます。各回は直前の回が終わった Target から始まります。
 
-そのほか、`MaxUsers`（オープンのときの同時実行数の上限。上限に達しているときに来た到着は、待たされず実行もされずにドロップとして数える。ドロップがあるとテキストのレポートに `warning:` の行が出る）、`Timeout`（1 リクエストの上限）、`Grace`（`Duration` 後に実行中のイテレーションを待つ時間）、`Raw`（生データの書き出し先）、`Progress`（`os.Stderr` などの `io.Writer`。実行中、1 秒ごとに `12s/60s rps=480 p95=38ms err=0.2% 5xx=31.0% fail=31.2%` のような 1 行を書き出す。`err` は通信エラーだけの割合で、`5xx` は 5xx の応答の割合、`fail` は `Expect*` の失敗などで失敗したイテレーションの割合。`5xx`・`fail`・`dropped` は 0 の間は出さない）、`MetricsAddr`（たとえば `":9090"`。実行中の状態を Prometheus のテキスト形式で `/metrics` に公開し、Grafana などで実行中に見られる。依存は増えず、`Run` が返ると止まる）を指定できます。
+そのほか、`MaxUsers`（オープンのときの同時実行数の上限。`Arrival` と一緒にだけ指定できる。上限に達しているときに来た到着は、待たされず実行もされずにドロップとして数える。ドロップがあるとテキストのレポートに `warning:` の行が出る）、`Timeout`（1 リクエストの上限）、`Grace`（`Duration` 後に実行中のイテレーションを待つ時間）、`Raw`（生データの書き出し先）、`Progress`（`os.Stderr` などの `io.Writer`。実行中、1 秒ごとに `12s/60s rps=480 p95=38ms err=0.2% 5xx=31.0% fail=31.2%` のような 1 行を書き出す。`err` は通信エラーだけの割合で、`5xx` は 5xx の応答の割合、`fail` は `Expect*` の失敗などで失敗したイテレーションの割合。`5xx`・`fail`・`dropped` は 0 の間は出さない）、`MetricsAddr`（たとえば `":9090"`。実行中の状態を Prometheus のテキスト形式で `/metrics` に公開し、Grafana などで実行中に見られる。依存は増えず、`Run` が返ると止まる）を指定できます。
 
 全ユーザーが共有する HTTP トランスポートを設定するには（社内 CA やクライアント証明書、プロキシ、HTTP/1.1 のみ、keep-alive、dialer）、`Transport` を指定します。`Run` は、接続プールをプランに合わせて調整済みのトランスポートを渡して 1 回だけ呼ぶので、必要な項目だけを変えます。
 
@@ -137,8 +137,8 @@ import (
 	"github.com/RIRUa/jotaro"
 )
 
-// trustInternalCA はプランが社内 CA を信頼するようにする。
-func trustInternalCA(p *jotaro.Plan, pool *x509.CertPool) {
+// configureTransport はプランのトランスポートを設定する: 社内 CA、プロキシなし、HTTP/1.1 のみ。
+func configureTransport(p *jotaro.Plan, pool *x509.CertPool) {
 	p.Transport = func(tr *http.Transport) {
 		tr.TLSClientConfig = &tls.Config{RootCAs: pool} // 社内 CA を信頼する
 		tr.Proxy = nil                                  // HTTP_PROXY を使わない
@@ -146,7 +146,7 @@ func trustInternalCA(p *jotaro.Plan, pool *x509.CertPool) {
 	}
 }
 
-func main() { trustInternalCA(&jotaro.Plan{}, x509.NewCertPool()) }
+func main() { configureTransport(&jotaro.Plan{}, x509.NewCertPool()) }
 ```
 
 トレーシングのラッパーを挟むなど、トランスポートを丸ごと差し替えるときは、代わりに `RoundTripper` を指定します（両方は指定できません）。この場合、接続プールの調整は呼び出し側の責任です。接続の各区間は、リクエストがその context のまま `*http.Transport` に届くときだけ計測されます。
@@ -235,6 +235,7 @@ jotaro export -format csv -o series.csv raw.jsonl        # 毎秒の件数とパ
 | `error_rate` | 通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合（`1%` または `0.01`）。`Expect*` の失敗は含まない |
 | `http_4xx_rate` `http_5xx_rate` | HTTP 4xx / 5xx の割合 |
 | `iteration_fail_rate` | 失敗したイテレーションの割合 |
+| `step_fail_rate` | 失敗したステップ実行の割合。`Expect*` の失敗など、種類を問わずステップがエラーを返したか、panic したもの |
 | `iteration_min` 〜 `iteration_max`、`iteration_active_min` 〜 `iteration_active_max` | シナリオ 1 周ぶんのレイテンシ（Think を含む / 含まない。`{scenario=...}` で絞り込み） |
 | `requests` `rps` `dropped` | リクエスト数 / 毎秒のリクエスト数 / ドロップされた到着の数 |
 
@@ -246,7 +247,7 @@ jotaro export -format csv -o series.csv raw.jsonl        # 毎秒の件数とパ
 
 しきい値を選ぶときに知っておきたいことが 2 つあります。
 
-- `error_rate` は、通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合です。`Expect*` の失敗はリクエストのエラーとしては数えません。ステップが `expect_mismatch` で失敗し（ステップのエラーの一覧に出ます）、シナリオがそのエラーを返すと `iteration_fail_rate` に反映されます。誤ったレスポンスで不合格にしたいときは、ステップのエラーをシナリオから返し（上の例のとおり）、`iteration_fail_rate<1%` を指定します。HTTP のエラーステータスは `http_5xx_rate` / `http_4xx_rate` で見ます。
+- `error_rate` は、通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合です。`Expect*` の失敗はリクエストのエラーとしては数えません。ステップが `expect_mismatch` で失敗し（ステップのエラーの一覧に出て、`step_fail_rate` に数えられます）、`iteration_fail_rate` に反映されるのはシナリオがそのエラーを返したときだけです。誤ったレスポンスで不合格にしたいときは、`step_fail_rate<1%`（ステップ 1 つなら `step_fail_rate{step=order}<0.1%`）を指定します。シナリオがエラーを無視して先へ進む場合にも効きます。HTTP のエラーステータスは `http_5xx_rate` / `http_4xx_rate` で見ます。
 - オープンモデルで `MaxUsers` が満杯のとき、到着は待たされずにドロップされ、ドロップされた到着はレイテンシの標本に入りません。`corrected_*` をしきい値に使うときは `dropped<1` を併記してください。そうしないと、ドロップが出た走行でも、実行できた到着のレイテンシだけで合格してしまいます。
 
 ## ガイド

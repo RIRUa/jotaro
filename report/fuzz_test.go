@@ -18,7 +18,7 @@ import (
 // NaN, infinite or negative (#82).
 func FuzzParseThreshold(f *testing.F) {
 	for _, s := range []string{
-		"p95<200ms", "error_rate<1%", "rps>12345.6", "requests>=1234567", "dropped<0x10",
+		"p95<200ms", "error_rate<1%", "step_fail_rate{step=login}<1%", "rps>12345.6", "requests>=1234567", "dropped<0x10",
 		"p99{scenario=checkout,step=login}<=1.5s", `p95{step="list, then order"}<1s`,
 		"p95<-1ms", "error_rate<-5%", "rps>NaN", "rps>Inf", "rps>1e999", "p95<1e30h", "error_rate<1e400%",
 		"error_rate<500%", "error_rate<1.5", "error_rate<100%", "error_rate<-0%", "rps>-0", "p95<-0s", "rps>-Inf", "rps>1e308",

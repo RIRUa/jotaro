@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -29,14 +28,10 @@ var browse = jotaro.NewScenario("browse", func(ctx context.Context, u *jotaro.Us
 		if err := resp.ExpectJSON("currency", "JPY"); err != nil {
 			return err
 		}
-		// Response.JSON reads one value by a dot path, without declaring a struct. Numbers come back as float64.
-		v, err := resp.JSON("items." + strconv.Itoa(rand.IntN(productCount)) + ".id")
+		// Response.JSONInt reads one integer by a dot path, without declaring a struct and without rounding.
+		n, err := resp.JSONInt("items." + strconv.Itoa(rand.IntN(productCount)) + ".id")
 		if err != nil {
 			return err
-		}
-		n, ok := v.(float64)
-		if !ok {
-			return fmt.Errorf("product id is %T, want a number", v)
 		}
 		id = int(n)
 		return nil
@@ -59,12 +54,9 @@ var buy = jotaro.NewScenario("buy", func(ctx context.Context, u *jotaro.User) er
 		if err := resp.ExpectStatusIn(http.StatusOK); err != nil {
 			return err
 		}
-		v, err := resp.JSON("token")
-		if err != nil {
-			return err
-		}
-		token, _ = v.(string)
-		return nil
+		v, err := resp.JSONString("token")
+		token = v
+		return err
 	}); err != nil {
 		return err
 	}

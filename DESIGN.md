@@ -62,7 +62,7 @@ var checkout = jotaro.NewScenario("checkout", func(ctx context.Context, u *jotar
 
 - `Do()` was first planned to return an `error` only for network errors. As implemented it returns a `*Response`, so that calls chain (`Do().Decode(&v)`): a network error is kept in the response and returned by `Err()`, `Decode`, `JSON` and the `Expect*` methods. HTTP 4xx/5xx are recorded as a status and are not Go errors (so that tests expecting a 404 can be written).
 - Expectations are checked explicitly, and an `error` (`*ExpectError`) is returned on mismatch: `ExpectStatus(201)`, `ExpectStatusIn(...)`, `ExpectHeader`, `ExpectBodyContains` and `ExpectJSON(path, want)`. The mismatch is decided after the response has arrived, so it is recorded on the step as `expect_mismatch`, not on the request (see "What `error_rate` counts" in chapter 8).
-- Values are read from a response with `Decode(&v)` (into a struct) or `Response.JSON(path)` (one value at a dot path such as `data.items.0.id`, without a struct).
+- Values are read from a response with `Decode(&v)` (into a struct) or `Response.JSON(path)` (one value at a dot path such as `data.items.0.id`, without a struct). `JSON` returns numbers as `float64`; `JSONString(path)` and `JSONInt(path)` read them exactly (IDs above 2^53), and `ExpectJSON` compares numbers by their exact decimal value.
 - If `fn` returns an `error`, the step fails. Whether the scenario stops is up to the caller, depending on whether it does `return err`.
 
 ### What `User` holds

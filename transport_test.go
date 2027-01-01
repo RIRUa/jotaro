@@ -179,3 +179,84 @@ func TestPlanTransportAndRoundTripperTogether(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// newOfferedServer is a protoServer that also records the ALPN list of each client hello, in the order offered.
+func newOfferedServer(t *testing.T) (*protoServer, func() [][]string) {
+	t.Helper()
+	s := newProtoServer(t)
+	var mu sync.Mutex
+	var offered [][]string
+	s.TLS.GetConfigForClient = func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		offered = append(offered, slices.Clone(h.SupportedProtos))
+		return nil, nil
+	}
+	return s, func() [][]string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(offered)
+	}
+}
+
+// A hook that does nothing about TLS or the protocol must not change the order in which the protocols are
+// offered: a server that honors the client's order would otherwise pick HTTP/1.1.
+func TestPlanTransportKeepsALPNOrder(t *testing.T) {
+	for name, hook := range map[string]func(*http.Transport, *x509.CertPool){
+		"no hook": nil,
+		"proxy only": func(tr *http.Transport, pool *x509.CertPool) {
+			tr.Proxy = nil
+			tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, offered := newOfferedServer(t)
+			p := Plan{}
+			if hook != nil {
+				p.Transport = func(tr *http.Transport) { hook(tr, s.pool) }
+			} else {
+				// Without a hook the plan needs another way to trust the test certificate.
+				p.RoundTripper = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: s.pool, MinVersion: tls.VersionTLS12}, ForceAttemptHTTP2: true}
+			}
+			runGet(t, s.URL, p)
+			got := offered()
+			if len(got) == 0 || !slices.Equal(got[0], []string{"h2", "http/1.1"}) {
+				t.Errorf("offered = %v, want [h2 http/1.1] first", got)
+			}
+		})
+	}
+}
+
+// With a hook that amends the prepared TLS config (it exists after Clone), the order is the normal one too.
+func TestPlanTransportAmendedConfigKeepsALPNOrder(t *testing.T) {
+	s, offered := newOfferedServer(t)
+	runGet(t, s.URL, Plan{Transport: func(tr *http.Transport) {
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		tr.TLSClientConfig.RootCAs = s.pool
+		tr.Proxy = nil
+	}})
+	if got := offered(); len(got) == 0 || !slices.Equal(got[0], []string{"h2", "http/1.1"}) {
+		t.Errorf("offered = %v, want [h2 http/1.1] first", got)
+	}
+}
+
+// closeSpy is a RoundTripper that notices CloseIdleConnections.
+type closeSpy struct {
+	http.RoundTripper
+	closed atomic.Int64
+}
+
+func (c *closeSpy) CloseIdleConnections() { c.closed.Add(1) }
+
+// Run does not own a RoundTripper it was given, so it must not close it.
+func TestPlanRoundTripperIsNotClosed(t *testing.T) {
+	spy := &closeSpy{RoundTripper: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})}
+	runGet(t, "http://jotaro.invalid", Plan{RoundTripper: spy})
+	if n := spy.closed.Load(); n != 0 {
+		t.Errorf("CloseIdleConnections was called %d times on the caller's RoundTripper", n)
+	}
+}
