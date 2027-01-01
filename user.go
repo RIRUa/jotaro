@@ -27,7 +27,9 @@ type User struct {
 	ctx      context.Context
 	scenario string
 	baseURL  string
-	col      *record.Collector
+	// redirects is Plan.Redirects.
+	redirects Redirects
+	col       *record.Collector
 
 	// think is the total time spent in Think so far, subtracted to get the active time.
 	think time.Duration
@@ -48,9 +50,10 @@ func (u *User) Step(name string, fn func(s *Step) error) error {
 	// The step and its executor are allocated together.
 	blk := &stepBlock{}
 	blk.exec = executor{
-		ctx:     u.ctx,
-		client:  u.Client,
-		baseURL: u.baseURL,
+		ctx:       u.ctx,
+		client:    u.Client,
+		baseURL:   u.baseURL,
+		redirects: u.redirects,
 		tag: record.Record{
 			Scenario:  u.scenario,
 			Step:      name,

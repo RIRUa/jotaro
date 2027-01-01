@@ -108,6 +108,9 @@ type Plan struct {
 	// Those that exceed it are aborted and recorded as record.ErrCanceled. 0 means 30 seconds.
 	// It must not be negative.
 	Grace time.Duration
+	// Redirects is whether requests follow redirects. The zero value follows them (FollowRedirects).
+	// Request.NoRedirect and Request.FollowRedirect override it for one request.
+	Redirects Redirects
 
 	// If Raw is not nil, the raw data is written to it as JSON Lines while the run is in progress, one line per
 	// record as it arrives (record.RawWriter), so memory stays constant however many requests there are.
@@ -229,6 +232,9 @@ func (p Plan) validateScenarios() error {
 // Run calls it first, so a bad Plan fails before any load is sent.
 func (p Plan) validate() error {
 	if err := p.validateScenarios(); err != nil {
+		return err
+	}
+	if err := p.Redirects.valid(); err != nil {
 		return err
 	}
 	switch {
@@ -679,6 +685,7 @@ func newUser(ctx context.Context, p Plan, sc *Scenario, id, iter int, tr http.Ro
 		ctx:       ctx,
 		scenario:  sc.Name,
 		baseURL:   p.BaseURL,
+		redirects: p.Redirects,
 		col:       col,
 	}
 	return &b.user

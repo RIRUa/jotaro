@@ -59,7 +59,7 @@ func FuzzPercentile(f *testing.F) {
 		n := len(sorted)
 		prev := time.Duration(0)
 		for p := 1; p <= 100; p++ {
-			got := all.Percentile(p)
+			got := all.Percentile(float64(p))
 			if got < prev {
 				t.Fatalf("Percentile(%d) = %v is below Percentile(%d) = %v", p, got, p-1, prev)
 			}

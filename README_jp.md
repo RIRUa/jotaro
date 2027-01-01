@@ -74,6 +74,7 @@ var checkout = jotaro.NewScenario("checkout", func(ctx context.Context, u *jotar
   - `ExpectJSON(path, want)`: `data.items.0.id` のようなドット区切りのパスにある値。`Response.JSON(path)` はその値を返すので、構造体を定義せずに次のリクエストへ使える。数値は `float64` で返り、2^53 を超える整数は丸められるため、ID には値が正確な `JSONString(path)` か `JSONInt(path)` を使う
   - 検証に失敗するとエラーを返し、ステップは `expect_mismatch` として記録される。リクエストのエラーとしては数えない（[しきい値の書き方](#しきい値の書き方)の `error_rate` を参照）
 - 複数のリクエストを同時に送る（ページとその API 呼び出し、ダッシュボードの各ウィジェットなど）には、ステップの中で `s.Parallel(fn1, fn2, ...)` を使う。関数を並行に実行してすべての終了を待ち、エラーを `errors.Join` でまとめて返す。同じステップのリクエストは自前の goroutine から送ってもよい（ステップ関数が戻るまでに終わらせること）。`u.Step` と `u.Think` はシナリオの goroutine からだけ呼ぶ。`Parallel` は同時に飛ぶリクエスト数を制限しない
+- リダイレクトは追従し、1 往復ごとに同じステップの別々のリクエストとして記録する。`302` のあと `200` なら 2 リクエスト（`3xx` と `2xx`）になる。`Response` は最後の応答。リダイレクトそのものを確かめるには `NoRedirect()` を使う（または `Plan.Redirects: jotaro.NoRedirects` を指定する。個々のリクエストは `FollowRedirect()` で上書きできる）: `s.Post("/login").NoRedirect().Do().ExpectStatus(http.StatusFound)`。`Timeout` は一連の往復全体にかかる
 - `Think` は思考時間。シナリオ時間は、`Think` を除いたものと含めたものの両方が出る
 - ステップが失敗しても、シナリオの関数が `nil` を返せばそのイテレーションは成功として数える。ステップの失敗はステップ単位の集計で見る
 - Cookie はイテレーションごとに新しくなる。接続プールは全ユーザーで共有する
@@ -232,7 +233,7 @@ jotaro export -format csv -o series.csv raw.jsonl        # 毎秒の件数とパ
 
 | 指標 | 意味 |
 |---|---|
-| `min` `mean` `p50` `p90` `p95` `p99` `max` | リクエストのレイテンシ（`200ms`、`1.5s`） |
+| `min` `mean` `p50` `p90` `p95` `p99` `max` と任意の `p<数値>` | リクエストのレイテンシ（`200ms`、`1.5s`） |
 | 上の頭に `corrected_` `ttfb_` `dns_` `connect_` `tls_` | CO 補正後 / TTFB / DNS / TCP / TLS の時間 |
 | `error_rate` | 通信レベルのエラー（タイムアウト、接続拒否、DNS 失敗など）で終わったリクエストの割合（`1%` または `0.01`）。`Expect*` の失敗は含まない |
 | `http_4xx_rate` `http_5xx_rate` | HTTP 4xx / 5xx の割合 |
@@ -240,6 +241,8 @@ jotaro export -format csv -o series.csv raw.jsonl        # 毎秒の件数とパ
 | `step_fail_rate` | 失敗したステップ実行の割合。`Expect*` の失敗など、種類を問わずステップがエラーを返したか、panic したもの |
 | `iteration_min` 〜 `iteration_max`、`iteration_active_min` 〜 `iteration_active_max` | シナリオ 1 周ぶんのレイテンシ（Think を含む / 含まない。`{scenario=...}` で絞り込み） |
 | `requests` `rps` `dropped` | リクエスト数 / 毎秒のリクエスト数 / ドロップされた到着の数 |
+
+`p<数値>` には `p99.9<1s` のように 0 より大きく 100 未満の任意のパーセンタイルを書けます。p50 / p90 / p95 / p99 以外はヒストグラムから計算します（誤差 1% 以内）。
 
 リクエストの指標は、`{scenario=checkout}` でシナリオ 1 つ（そのシナリオの全リクエスト。ステップの統計を合わせたもので、パーセンタイルは 1% 以内の近似値）に、`{step=login}` でステップ 1 つに絞れます。`rps{scenario=checkout}>50` は、そのシナリオの毎秒のリクエスト数の下限として使えます。
 

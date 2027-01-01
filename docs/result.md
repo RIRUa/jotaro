@@ -65,6 +65,8 @@ Report
 | `Errors` | Breakdown of transport-level errors (per `ErrKind`). Failed `Expect*` checks are not in it (they are in the `Errors` of the step) |
 | `BytesIn` / `BytesOut` | Body bytes (headers are not included): `BytesIn` is the response body after decompression and `BytesOut` the request body, so neither is wire traffic; see [`tuning.md`](tuning.md#bytes_in-and-bytes_out) |
 
+One `Do()` is one request, unless it follows redirects: then every round trip is a request of its own, under the same step and scenario, with its own method, URL, status, bytes, latency and phases. A `302` followed by a `200` counts as two requests (one `3xx`, one `2xx`). Only the first of them takes the scheduled arrival time of the open model. If the chain fails (too many redirects, or `User.Client.CheckRedirect` returns an error), the last round trip made carries the error. The time `User.Client.CheckRedirect` takes is not part of the latency of any request. The body of each redirect response is read like any other, so a `302` whose body is shorter than its `Content-Length` is recorded as `other` while the chain goes on and `Response.Err()` stays nil; `error_rate` can therefore rise although every `Do()` succeeded. If the timeout or a cancellation hits while that body is read, or before the next request can be sent, the chain ends there and the hop is recorded once, with `timeout` or `canceled`, code 0 and no bytes; nothing is recorded for the request that was not sent. With `NoRedirect()` or `Plan.Redirects: jotaro.NoRedirects` the 3xx response is the only request. Requests sent with `User.Client` directly are not recorded.
+
 ### `ErrKind` (kinds of failure)
 
 | Value | Meaning |
@@ -79,7 +81,7 @@ Report
 | `panic` | The scenario function panicked (a bug in the test code, never a property of the target). Only steps and iterations have it |
 | `other` | Anything else |
 
-HTTP 4xx/5xx are recorded as a status (`Status`), not as an `ErrKind`. A failed request has no status class: a request is a success when it has no `ErrKind` and its status is below 300, and every request is counted either in `Status` or in `Errors`, never in both. If the status line arrived but reading the body then failed (the timeout fired mid-body, the connection was reset, the body was shorter than `Content-Length`), the raw record keeps its `Code` for diagnosis (`record.Record.Code`), but the request is counted under its `ErrKind` only: not in `Status`, not in `http_5xx` of the series, and not in `http_4xx_rate` / `http_5xx_rate`. `TTFB` is still recorded for it, because a response did start to arrive; it is the only trace of "the answer started and did not finish". The scenario still sees `Response.Code` next to a non-nil `Response.Err()`, so check `Err()` before reading `Code` (`ExpectStatus` does).
+HTTP 4xx/5xx are recorded as a status (`Status`), not as an `ErrKind`. A failed request has no status class: a request is a success when it has no `ErrKind` and its status is below 300 (the "success" meant here is about `Status` and `Errors` only: a followed `302` hop without an `ErrKind` is counted in `Status` as `3xx`), and every request is counted either in `Status` or in `Errors`, never in both. If the status line arrived but reading the body then failed (the timeout fired mid-body, the connection was reset, the body was shorter than `Content-Length`), the raw record keeps its `Code` for diagnosis (`record.Record.Code`), but the request is counted under its `ErrKind` only: not in `Status`, not in `http_5xx` of the series, and not in `http_4xx_rate` / `http_5xx_rate`. `TTFB` is still recorded for it, because a response did start to arrive; it is the only trace of "the answer started and did not finish". The scenario still sees `Response.Code` next to a non-nil `Response.Err()`, so check `Err()` before reading `Code` (`ExpectStatus` does).
 
 Where each kind is recorded: the transport-level kinds (`timeout`, `connection_refused`, `dns`, `tls`, `canceled`, `other`) are recorded on the request, and also on the step and the iteration when the error is returned from them. `panic` is recorded on the step that was running and on the iteration: the step is listed as failed (`Failed`) with the time up to the panic, requests sent before the panic stay under it, and the run goes on with the other users. The first panic of a run is written once, with its stack, to `Plan.Progress` (or to standard error when `Progress` is nil) after the run; later ones are only counted. `expect_mismatch` is decided by the `Expect*` call after the response has arrived, so it is **not** recorded on the request: it appears in `Errors` of the step (and of the iteration, when the scenario returns the error), and it fails the step (`Failed`). That is why `error_rate` (chapter 5) does not see it.
 
@@ -474,17 +476,28 @@ Exit code 1 if any threshold is not met. If a threshold is malformed or the file
 
 | Metric | Meaning | Value | Filter |
 |---|---|---|---|
-| `min` `mean` `p50` `p90` `p95` `p99` `max` | Request latency | Duration (`200ms`, `1.5s`) | `{scenario=...}` `{step=...}` |
+| `min` `mean` `p50` `p90` `p95` `p99` `max`, and any `p<number>` | Request latency | Duration (`200ms`, `1.5s`) | `{scenario=...}` `{step=...}` |
 | The above prefixed with `corrected_` `ttfb_` `dns_` `connect_` `tls_` | After CO correction / TTFB / DNS / TCP / TLS (e.g. `corrected_p99`) | Duration | `{scenario=...}` `{step=...}` |
 | `error_rate` | Share of requests that ended in a transport-level error (of the number of requests). `Expect*` failures are not included | `1%` or `0.01` | `{scenario=...}` `{step=...}` |
 | `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx | Ratio | `{scenario=...}` `{step=...}` |
 | `iteration_fail_rate` | Share of failed iterations | Ratio | `{scenario=...}` |
 | `step_fail_rate` | Share of failed step runs (`failed` / `count` of the step), whatever the kind of error | Ratio | `{scenario=...}` `{step=...}` |
-| `iteration_` + `min` `mean` `p50` `p90` `p95` `p99` `max` | Latency of a whole scenario iteration, including Think time (e.g. `iteration_p95`) | Duration | `{scenario=...}` |
+| `iteration_` + `min` `mean` `p50` `p90` `p95` `p99` `max`, and any `p<number>` | Latency of a whole scenario iteration, including Think time (e.g. `iteration_p95`) | Duration | `{scenario=...}` |
 | `iteration_active_` + the same statistics | Same, without Think time | Duration | `{scenario=...}` |
 | `requests` | Number of requests | Number | `{scenario=...}` `{step=...}` |
 | `rps` | Requests per second (with `{scenario=...}`, the requests of that scenario divided by the elapsed time of the run) | Number | `{scenario=...}` |
 | `dropped` | Number of dropped arrivals | Number | Overall only |
+
+#### Percentiles
+
+`p<number>` accepts any percentile above 0 and below 100 (`p75`, `p99.9`, `p99.99`), also with a prefix (`corrected_p99.9`, `ttfb_p99.9`, `iteration_p99.9`). Use `max` for the 100th.
+
+- `p50` / `p90` / `p95` / `p99` are the stored values, exact where the report is exact.
+- Every other percentile is computed from the histogram (`buckets`), so it is **approximate (within 1% relative error)**, even for a result built from raw data. Nothing new is stored in the JSON.
+- A result without a histogram (version 1 JSON) reports "no data", which counts as not met.
+- With fewer than 1,000 observations `p99.9` is the same observation as `max` (for `p99.99`, fewer than 10,000).
+- The text summary and the HTML latency bars show `p99.9` from 1,000 observations. The tables do not.
+- In Go: `Latency.Percentile(99.9)`.
 
 #### Accepted values
 

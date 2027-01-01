@@ -74,6 +74,7 @@ var checkout = jotaro.NewScenario("checkout", func(ctx context.Context, u *jotar
   - `ExpectJSON(path, want)`: the value at a dot path such as `data.items.0.id`. `Response.JSON(path)` returns that value so you can use it in the next request without defining a struct. It returns numbers as `float64`, which rounds integers above 2^53, so for IDs use `JSONString(path)` or `JSONInt(path)`, which are exact
   - A failed check returns an error and the step is recorded as `expect_mismatch`. It is not counted as a request error (see `error_rate` under [Threshold syntax](#threshold-syntax))
 - To send several requests at once (a page and its API calls, the widgets of a dashboard), use `s.Parallel(fn1, fn2, ...)` inside the step: it runs the functions concurrently, waits for all of them and returns their errors joined (`errors.Join`). Requests of one step may also be sent from your own goroutines, as long as they finish before the step function returns. `u.Step` and `u.Think` must be called from the scenario goroutine only. `Parallel` does not limit how many requests are in flight
+- Redirects are followed, and every round trip is recorded as a request of its own under the same step: `302` then `200` is two requests (`3xx` and `2xx`). `Response` is the last one. To check the redirect itself, use `NoRedirect()` (or set `Plan.Redirects: jotaro.NoRedirects`, which `FollowRedirect()` overrides for one request): `s.Post("/login").NoRedirect().Do().ExpectStatus(http.StatusFound)`. `Timeout` covers the whole chain
 - `Think` is think time. Scenario time is reported both without and with `Think`
 - Even if a step fails, the iteration counts as successful as long as the scenario function returns `nil`. Step failures show up in the per-step stats
 - Cookies are fresh for each iteration. The connection pool is shared by all users
@@ -232,7 +233,7 @@ jotaro export -format csv -o series.csv raw.jsonl        # per-second counts and
 
 | Metric | Meaning |
 |---|---|
-| `min` `mean` `p50` `p90` `p95` `p99` `max` | Request latency (`200ms`, `1.5s`) |
+| `min` `mean` `p50` `p90` `p95` `p99` `max`, and any `p<number>` | Request latency (`200ms`, `1.5s`) |
 | The above prefixed with `corrected_` `ttfb_` `dns_` `connect_` `tls_` | After CO correction / TTFB / DNS / TCP / TLS time |
 | `error_rate` | Share of requests that ended in a transport-level error: timeout, connection refused, DNS failure and so on (`1%` or `0.01`). A failed `Expect*` check is not included |
 | `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx |
@@ -240,6 +241,8 @@ jotaro export -format csv -o series.csv raw.jsonl        # per-second counts and
 | `step_fail_rate` | Share of failed step runs: the step returned an error of any kind, such as a failed `Expect*` check, or panicked |
 | `iteration_min` … `iteration_max`, `iteration_active_min` … `iteration_active_max` | Latency of a whole scenario iteration, with / without Think time (filter with `{scenario=...}`) |
 | `requests` `rps` `dropped` | Number of requests / requests per second / number of dropped arrivals |
+
+`p<number>` accepts any percentile above 0 and below 100, such as `p99.9<1s`; percentiles other than p50 / p90 / p95 / p99 are computed from the histogram (within 1%).
 
 A request metric can be narrowed to one scenario with `{scenario=checkout}` (all its requests, from the merge of its steps; percentiles are approximate, within 1%) or to one step with `{step=login}`; `rps{scenario=checkout}>50` is a floor for the scenario's requests per second.
 

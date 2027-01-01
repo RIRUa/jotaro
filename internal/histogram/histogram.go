@@ -75,6 +75,14 @@ func (h H) Total() int {
 	return n
 }
 
+// Rank is the 1-based nearest-rank position, ceil(p/100 * n), of the p-th percentile of n observations.
+func Rank(p float64, n int) int {
+	r := p * float64(n) / 100
+	// A decimal p such as 99.9 is not exact in binary, so a whole rank can come out slightly above itself
+	// (99.9*1000/100 is 999.0000000000001). The tolerance keeps Ceil from moving on to the next rank.
+	return max(int(math.Ceil(r-r*1e-12)), 1)
+}
+
 // Merge adds two histograms together.
 func Merge(a, b H) H {
 	out := make(H, max(len(a), len(b)))
@@ -86,10 +94,9 @@ func Merge(a, b H) H {
 	return out
 }
 
-// Percentile returns the p-th percentile by the nearest-rank method. h must not be empty.
-func (h H) Percentile(p int) time.Duration {
-	n := h.Total()
-	rank := max((p*n+99)/100, 1)
+// Percentile returns the p-th percentile (0 to 100) by the nearest-rank method. h must not be empty.
+func (h H) Percentile(p float64) time.Duration {
+	rank := Rank(p, h.Total())
 	keys := make([]int, 0, len(h))
 	for i := range h {
 		keys = append(keys, i)
