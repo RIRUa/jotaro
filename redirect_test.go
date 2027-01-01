@@ -43,6 +43,15 @@ func redirectServer(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/away", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://127.0.0.1:1/", http.StatusFound)
 	})
+	// /stall answers 302 with one body byte of the 100 it declares, then waits for the client to give up.
+	mux.HandleFunc("/stall", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/home")
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusFound)
+		_, _ = io.WriteString(w, "x")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -177,6 +186,31 @@ func TestRedirectFailures(t *testing.T) {
 		}
 	})
 
+	// A hop whose body cannot be read in time ends the chain there: the next hop was never sent, so it is not recorded.
+	t.Run("timeout while reading a redirect body", func(t *testing.T) {
+		e, recs := redirectExecutor(srv)
+		e.client.Timeout = 200 * time.Millisecond
+		if err := newRequest(e, http.MethodGet, "/stall").Do().Err(); err == nil {
+			t.Fatal("no error")
+		}
+		if len(*recs) != 1 || !strings.HasSuffix((*recs)[0].URL, "/stall") || (*recs)[0].Err != record.ErrTimeout {
+			t.Fatalf("records = %+v", *recs)
+		}
+	})
+
+	t.Run("cancel while reading a redirect body", func(t *testing.T) {
+		e, recs := redirectExecutor(srv)
+		ctx, cancel := context.WithCancel(context.Background())
+		e.ctx = ctx
+		time.AfterFunc(100*time.Millisecond, cancel)
+		if err := newRequest(e, http.MethodGet, "/stall").Do().Err(); err == nil {
+			t.Fatal("no error")
+		}
+		if len(*recs) != 1 || !strings.HasSuffix((*recs)[0].URL, "/stall") || (*recs)[0].Err != record.ErrCanceled {
+			t.Fatalf("records = %+v", *recs)
+		}
+	})
+
 	t.Run("CheckRedirect of the client", func(t *testing.T) {
 		e, recs := redirectExecutor(srv)
 		stop := errors.New("no")
@@ -188,6 +222,21 @@ func TestRedirectFailures(t *testing.T) {
 			t.Fatalf("%d records, want 1", len(*recs))
 		}
 	})
+}
+
+// TestRedirectLatencyExcludesCheckRedirect checks that a slow CheckRedirect of the client is not part of the hop.
+func TestRedirectLatencyExcludesCheckRedirect(t *testing.T) {
+	e, recs := redirectExecutor(redirectServer(t))
+	e.client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		time.Sleep(150 * time.Millisecond)
+		return nil
+	}
+	if err := newRequest(e, http.MethodGet, "/login").Do().ExpectStatus(200); err != nil {
+		t.Fatal(err)
+	}
+	if len(*recs) != 2 || (*recs)[0].Latency >= 100*time.Millisecond {
+		t.Fatalf("records = %+v", *recs)
+	}
 }
 
 func TestUnknownRedirectsValue(t *testing.T) {

@@ -62,6 +62,8 @@ func (x *exchange) setRedirects(mode Redirects) {
 	}
 	next := x.client.CheckRedirect
 	x.client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		// The hop ends when its redirect response arrives, not after the user's CheckRedirect has run.
+		now := time.Now()
 		// An error, including http.ErrUseLastResponse, ends the chain: the round trip in flight is
 		// then the last one, and do records it.
 		if next != nil {
@@ -71,17 +73,20 @@ func (x *exchange) setRedirects(mode Redirects) {
 		} else if len(via) >= maxRedirects {
 			return errors.New("stopped after 10 redirects") // the message of net/http
 		}
-		x.nextHop(req)
-		return nil
+		return x.nextHop(req, now)
 	}
 }
 
-// nextHop records the round trip that was answered with a redirect and starts the record of req,
-// which follows it.
-func (x *exchange) nextHop(req *http.Request) {
+// nextHop records the round trip that was answered with a redirect (it ended at now) and starts the record of
+// req, which follows it. It returns an error that ends the chain when the body of the redirect response cannot
+// be read because the deadline passed or the run was cancelled: net/http would send nothing for req and fail at
+// once, and do then records the hop once, with the error.
+func (x *exchange) nextHop(req *http.Request, now time.Time) error {
 	// net/http reads only the start of this body; read all of it, as for any other response.
 	n, err := io.Copy(io.Discard, req.Response.Body)
-	now := time.Now()
+	if kind := classify(err); kind == record.ErrTimeout || kind == record.ErrCanceled {
+		return err
+	}
 	x.rec.Code = req.Response.StatusCode
 	x.rec.BytesIn = n
 	x.rec.Latency = now.Sub(x.rec.Start)
@@ -98,4 +103,5 @@ func (x *exchange) nextHop(req *http.Request) {
 	// The scheduled arrival time belongs to the first round trip only.
 	x.rec.Start, x.rec.Scheduled = now, now
 	x.restart(now)
+	return nil
 }
