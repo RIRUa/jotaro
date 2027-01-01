@@ -96,7 +96,10 @@ func (m *Meta) Clone() *Meta {
 	c.Labels = cloneLabels(m.Labels)
 	c.InputLabels = slices.Clone(m.InputLabels)
 	for i, l := range c.InputLabels {
-		c.InputLabels[i] = cloneLabels(l)
+		c.InputLabels[i] = maps.Clone(l)
+		if c.InputLabels[i] == nil {
+			c.InputLabels[i] = map[string]string{} // written as {}, not null, like the other empty collections
+		}
 	}
 	if len(c.InputLabels) == 0 {
 		c.InputLabels = nil

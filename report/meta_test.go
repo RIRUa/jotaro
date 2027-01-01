@@ -210,3 +210,14 @@ func TestMergeHugeInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestUnlabeledInputsAreWrittenAsEmptyObjects(t *testing.T) {
+	m, _ := MergeReports(metaReport(1, "", nil), metaReport(1, "", nil))
+	var buf bytes.Buffer
+	if err := m.WriteJSON(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "null") || !strings.Contains(buf.String(), `"input_labels": [`) {
+		t.Errorf("JSON has null or no input_labels:\n%s", buf.String())
+	}
+}
