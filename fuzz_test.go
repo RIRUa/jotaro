@@ -3,14 +3,16 @@ package jotaro
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 )
 
-// FuzzResponseJSON feeds arbitrary bodies and paths to Response.JSON and ExpectJSON. Neither may panic, and a value
-// that JSON returns must be accepted by ExpectJSON at the same path.
+// FuzzResponseJSON feeds arbitrary bodies and paths to the JSON accessors and ExpectJSON. None may panic. The exact
+// value at a path must be accepted by ExpectJSON, and so must the value that JSON returns, unless float64 changed one
+// of its numbers.
 func FuzzResponseJSON(f *testing.F) {
 	body := `{"data":{"items":[{"id":7,"name":"tea"},{"id":8}],"n":3.5,"ok":true,"nil":null,"":{"x":1}},"0":"zero","a.b":1}`
 	for _, path := range []string{
@@ -29,15 +31,45 @@ func FuzzResponseJSON(f *testing.F) {
 	f.Add([]byte(`null`), "a")
 	f.Fuzz(func(t *testing.T, body []byte, path string) {
 		r := &Response{Code: 200, Body: body}
+		_, _ = r.JSONString(path)
+		_, _ = r.JSONInt(path)
 		got, err := r.JSON(path)
 		if err != nil {
 			_ = r.ExpectJSON(path, nil) // the error form of ExpectJSON must not panic either
 			return
 		}
+		exact, err := r.lookupJSON(path, true)
+		if err != nil {
+			t.Fatalf("JSON(%q) succeeded, but the exact lookup failed: %v", path, err)
+		}
+		if err := r.ExpectJSON(path, exact); err != nil {
+			t.Fatalf("ExpectJSON(%q) rejected the exact value %v: %v", path, exact, err)
+		}
+		if !sameJSON(t, got, exact) {
+			return // float64 cannot hold a number of this value
+		}
 		if err := r.ExpectJSON(path, got); err != nil {
 			t.Fatalf("JSON(%q) = %v, but ExpectJSON with that value failed: %v", path, got, err)
 		}
 	})
+}
+
+// sameJSON reports whether two decoded values have the same canonical JSON form.
+func sameJSON(t *testing.T, a, b any) bool {
+	t.Helper()
+	forms := make([][]byte, 2)
+	for i, v := range []any{a, b} {
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal %v: %v", v, err)
+		}
+		exact, err := decodeExact(data)
+		if err != nil {
+			t.Fatalf("decode %s: %v", data, err)
+		}
+		forms[i], _ = json.Marshal(canonicalJSON(exact))
+	}
+	return bytes.Equal(forms[0], forms[1])
 }
 
 // FuzzLoadCSV feeds arbitrary bytes to LoadCSV. It must never panic, and every row it returns must have exactly the

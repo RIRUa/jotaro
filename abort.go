@@ -31,8 +31,8 @@ var ErrAborted = errors.New("jotaro: run aborted")
 //
 // Mind which metric sees the failure: error_rate is the share of requests that ended in a transport-level error
 // (timeout, connection refused, DNS failure and so on). A failed Expect* check is not a request error: it fails the
-// step with expect_mismatch and reaches iteration_fail_rate when the scenario returns that error. An HTTP error
-// status is counted by http_4xx_rate / http_5xx_rate.
+// step with expect_mismatch, which step_fail_rate counts, and reaches iteration_fail_rate only when the scenario
+// returns that error. An HTTP error status is counted by http_4xx_rate / http_5xx_rate.
 //
 // The condition is evaluated every second against the whole run so far (not a sliding window), the same way
 // Report.Check reads a finished report. Percentiles are therefore the approximate ones of a run without Plan.Raw.

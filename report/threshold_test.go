@@ -423,6 +423,54 @@ func TestCheckIterationFailRate(t *testing.T) {
 	}
 }
 
+func TestCheckStepFailRate(t *testing.T) {
+	rep := &Report{Scenarios: []ScenarioReport{
+		{Name: "checkout", Steps: []StepStats{{Name: "login", Count: 10}, {Name: "order", Count: 10, Failed: 4}}},
+		{Name: "browse", Steps: []StepStats{{Name: "login", Count: 20, Failed: 2}}},
+		{Name: "idle"},
+	}}
+	for _, tc := range []struct {
+		expr, target string
+		actual       float64
+	}{
+		{"step_fail_rate<=100%", "", 0.15},
+		{"step_fail_rate{scenario=checkout}<=100%", "checkout", 0.2},
+		{"step_fail_rate{step=order}<=100%", "checkout/order", 0.4},
+		{"step_fail_rate{scenario=browse,step=login}<=100%", "browse/login", 0.1},
+	} {
+		if r := checkOne(t, rep, tc.expr); !r.Pass || r.Target != tc.target || r.Actual != tc.actual {
+			t.Errorf("%s: %+v, want target %q and %v", tc.expr, r, tc.target, tc.actual)
+		}
+	}
+	if r := checkOne(t, rep, "step_fail_rate<10%"); r.Pass {
+		t.Errorf("15%% of the step runs failed: %+v", r)
+	}
+
+	// A step of the same name in two scenarios is judged once for each.
+	th, err := ParseThreshold("step_fail_rate{step=login}<5%")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := rep.Check(th)
+	if len(cs) != 2 || !cs[0].Pass || cs[1].Pass {
+		t.Errorf("login: %+v", cs)
+	}
+
+	for expr, note := range map[string]string{
+		"step_fail_rate{step=logni}<1%":                 "no matching step",
+		"step_fail_rate{scenario=browse,step=order}<1%": "no matching step",
+		"step_fail_rate{scenario=nope}<1%":              "no matching scenario",
+		"step_fail_rate{scenario=idle}<1%":              "no data",
+	} {
+		if r := checkOne(t, rep, expr); r.Pass || r.Note != note {
+			t.Errorf("%s: %+v, want note %q", expr, r, note)
+		}
+	}
+	if r := checkOne(t, &Report{}, "step_fail_rate<1%"); r.Pass || r.Note != "no data" {
+		t.Errorf("a run with no steps: %+v", r)
+	}
+}
+
 func TestCheckStepScope(t *testing.T) {
 	rep := checkReport()
 
