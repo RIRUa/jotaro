@@ -18,6 +18,8 @@ type RequestSpec struct {
 	Query  url.Values // added to the query of Path
 	Header http.Header
 	Body   []byte
+	// Redirects overrides Plan.Redirects for this request. The zero value, RedirectDefault, does not.
+	Redirects Redirects
 }
 
 // Request is a request builder. Send it with Do.
@@ -148,6 +150,22 @@ func (r *Request) Bearer(token string) *Request {
 // Basic sets Basic authentication in the Authorization header.
 func (r *Request) Basic(user, pass string) *Request {
 	return r.Header("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+pass)))
+}
+
+// NoRedirect makes this request not follow redirects, so the 3xx response itself can be checked:
+//
+//	s.Post("/login").Form(creds).NoRedirect().Do().ExpectStatus(http.StatusFound)
+//
+// It overrides Plan.Redirects.
+func (r *Request) NoRedirect() *Request {
+	r.Spec.Redirects = NoRedirects
+	return r
+}
+
+// FollowRedirect makes this request follow redirects even when Plan.Redirects is NoRedirects.
+func (r *Request) FollowRedirect() *Request {
+	r.Spec.Redirects = FollowRedirects
+	return r
 }
 
 // checkRawQuery returns an error when the query written into path (the part after "?", up to

@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `Request.NoRedirect()`, `Request.FollowRedirect()`, `Plan.Redirects` and `RequestSpec.Redirects` choose whether redirects are followed (#88), with the type `Redirects` (`RedirectDefault`, `FollowRedirects`, `NoRedirects`). Following stays the default. Without following, `ExpectStatus(302)` and `ExpectHeader("Location", ...)` can check the redirect.
 - `Plan.Transport func(*http.Transport)` configures the transport that all users share (#89): TLS (internal CA, client certificate, `InsecureSkipVerify`), proxy, HTTP/1.1 or HTTP/2, keep-alive and dialer. It is called once per run with the prepared transport, whose connection pool is already sized for the plan. `Plan.RoundTripper` replaces that transport entirely, for wrappers such as tracing; pool sizing is then the caller's job. The two cannot be set together. Code that writes `jotaro.Plan` with keyed fields is unaffected.
 - Threshold metric `step_fail_rate` (#90): the share of step runs that returned an error of any kind, including a failed `Expect*` check, or panicked (`StepStats.Failed` / `StepStats.Count`). It sees failures that `iteration_fail_rate` misses because the scenario ignored the step's error, and it can give each step its own limit: `step_fail_rate<1%`, `step_fail_rate{scenario=checkout,step=order}<0.1%`. It also works in `Plan.AbortOn`.
 - Higher percentiles in thresholds and reports (#91): thresholds accept `p<number>` above 0 and below 100 (`p99.9<1s`, `corrected_p99.99<2s`, `iteration_p75<1s`), and `report.Latency.Percentile(p)` returns any percentile. Percentiles other than p50 / p90 / p95 / p99 are computed from the histogram, so they are approximate (within 1%) and are "no data" for a version 1 JSON result; the result format is unchanged. The text summary and the HTML latency bars show p99.9 from 1,000 observations.
@@ -24,6 +25,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - `WriteJSON` (and so `-format json` and `jotaro merge`) writes each point of `series` and `health` compactly on one line instead of indenting it; the rest of the result is indented as before (#93). The size of a long result drops by more than half (measured at 200 requests/s over 5 steps: 13.3 MB to 5.9 MB for 1 hour, 79.7 MB to 35.4 MB for 6 hours). The fields, values and `version` are unchanged and `ReadJSON` reads old and new files alike. This may affect existing code that reads the file as text (line by line, or a `diff` against a stored result) instead of parsing it as JSON.
+
+### Changed
+
+- A followed redirect is now recorded as one request per round trip instead of one per `Do()` (#88): `302` then `200` is two requests, one `3xx` and one `2xx`, each with its own URL, latency and connection phases (before, only the final status was recorded, the latency covered all round trips and the phases were a mix of them). This may affect existing code: for targets that redirect, `requests` and `rps` go up, per-request latency percentiles go down and `3xx` appears, so thresholds and baselines taken from older reports can differ for the same load. Step durations and `Response` are unchanged.
 
 ### Fixed
 
