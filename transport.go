@@ -32,7 +32,7 @@ func (p Plan) runTransport() (http.RoundTripper, func()) {
 // Clone initializes the source transport, which adds "h2" to its TLSClientConfig.NextProtos, and copies
 // that config without the HTTP/2 implementation. If HTTP/2 were then turned off, the clone would still
 // offer "h2" in the TLS handshake and fail to read the HTTP/2 server's answer. The list is dropped when it
-// is exactly the automatic one, so that net/http rebuilds it on first use in its normal order ("h2" first,
+// is exactly an automatic one ("h2" with or without "http/1.1"), so that net/http rebuilds it on first use in its normal order ("h2" first,
 // which is the client's preference in ALPN); removing only "h2" would make it append "h2" after "http/1.1".
 // A list that was customized, and a transport whose TLSNextProto is set, were configured by hand and are
 // left alone.
@@ -40,7 +40,8 @@ func forgetAutoHTTP2(t *http.Transport) {
 	if t.TLSNextProto != nil || t.TLSClientConfig == nil {
 		return
 	}
-	if slices.Equal(t.TLSClientConfig.NextProtos, []string{"h2", "http/1.1"}) {
+	// "h2" alone is the automatic list of a default transport limited to HTTP/2 (Protocols).
+	if protos := t.TLSClientConfig.NextProtos; slices.Equal(protos, []string{"h2", "http/1.1"}) || slices.Equal(protos, []string{"h2"}) {
 		t.TLSClientConfig.NextProtos = nil
 	}
 }

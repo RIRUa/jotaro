@@ -260,3 +260,27 @@ func TestPlanRoundTripperIsNotClosed(t *testing.T) {
 		t.Errorf("CloseIdleConnections was called %d times on the caller's RoundTripper", n)
 	}
 }
+
+// When http.DefaultTransport is limited to HTTP/2, the clone's automatic list is just "h2". A hook that
+// switches to HTTP/1 only must still work.
+func TestPlanTransportFromHTTP2OnlyDefault(t *testing.T) {
+	orig := http.DefaultTransport
+	dt := orig.(*http.Transport).Clone()
+	dt.Protocols = new(http.Protocols)
+	dt.Protocols.SetHTTP2(true)
+	http.DefaultTransport = dt
+	t.Cleanup(func() { http.DefaultTransport = orig })
+
+	s := newProtoServer(t)
+	rep := runGet(t, s.URL, Plan{Transport: func(tr *http.Transport) {
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		tr.TLSClientConfig.RootCAs = s.pool
+		tr.Protocols = new(http.Protocols)
+		tr.Protocols.SetHTTP1(true)
+	}})
+	if got := s.seen(); !slices.Equal(got, []string{"HTTP/1.1"}) {
+		t.Errorf("protocols = %v, want [HTTP/1.1] (errors: %v)", got, rep.Requests.Errors)
+	}
+}
