@@ -452,7 +452,7 @@ Exit code 1 if any threshold is not met. If a threshold is malformed or the file
 | `http_4xx_rate` `http_5xx_rate` | Share of HTTP 4xx / 5xx | Ratio | `{scenario=...}` `{step=...}` |
 | `iteration_fail_rate` | Share of failed iterations | Ratio | `{scenario=...}` |
 | `step_fail_rate` | Share of failed step runs (`failed` / `count` of the step), whatever the kind of error | Ratio | `{scenario=...}` `{step=...}` |
-| `iteration_` + `min` `mean` `p50` `p90` `p95` `p99` `max` | Latency of a whole scenario iteration, including Think time (e.g. `iteration_p95`) | Duration | `{scenario=...}` |
+| `iteration_` + `min` `mean` `p50` `p90` `p95` `p99` `max`, and any `p<number>` | Latency of a whole scenario iteration, including Think time (e.g. `iteration_p95`) | Duration | `{scenario=...}` |
 | `iteration_active_` + the same statistics | Same, without Think time | Duration | `{scenario=...}` |
 | `requests` | Number of requests | Number | `{scenario=...}` `{step=...}` |
 | `rps` | Requests per second (with `{scenario=...}`, the requests of that scenario divided by the elapsed time of the run) | Number | `{scenario=...}` |

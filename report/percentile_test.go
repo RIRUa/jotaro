@@ -111,3 +111,49 @@ func TestSummaryShowsTailPercentile(t *testing.T) {
 		}
 	}
 }
+
+// The stored percentiles of a report built from raw data are exact and p99.9 comes from the histogram, which is
+// off by up to 1%, so without clamping to the neighbouring values p99.9 could come out below p99.
+func TestPercentileKeepsOrder(t *testing.T) {
+	var ps []float64
+	for p := 1.0; p < 100; p += 0.5 {
+		ps = append(ps, p)
+	}
+	ps = append(ps, 99.9, 99.99)
+	bad := 0
+	for ms := 1; ms <= 2000; ms++ {
+		main := time.Duration(ms) * time.Millisecond
+		ds := make([]time.Duration, 1000)
+		for i := range ds {
+			ds[i] = main
+		}
+		ds[0], ds[999] = main/2, main*2
+		l := newLatency(ds)
+		prev := time.Duration(0)
+		for _, p := range ps {
+			got, ok := l.Percentile(p)
+			if !ok || got < prev {
+				bad++
+				t.Errorf("main=%v: Percentile(%v) = %v after %v", main, p, got, prev)
+				break
+			}
+			prev = got
+		}
+		if got, _ := l.Percentile(99.9); got < l.P99 || got > l.Max {
+			t.Errorf("main=%v: p99.9 = %v is outside [P99 %v, Max %v]", main, got, l.P99, l.Max)
+		}
+		if bad > 5 {
+			return
+		}
+	}
+	// The case from the review: 744ms, 998 of 1.488s, 2.976s.
+	ds := make([]time.Duration, 1000)
+	for i := range ds {
+		ds[i] = 1488 * time.Millisecond
+	}
+	ds[0], ds[999] = 744*time.Millisecond, 2976*time.Millisecond
+	l := newLatency(ds)
+	if got, _ := l.Percentile(99.9); got < l.P99 {
+		t.Errorf("p99.9 = %v is below p99 = %v", got, l.P99)
+	}
+}

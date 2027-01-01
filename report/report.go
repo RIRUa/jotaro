@@ -53,8 +53,9 @@ type Latency struct {
 // Percentile returns the p-th percentile, for 0 < p <= 100.
 //
 // For 50, 90, 95 and 99 it returns P50, P90, P95 and P99, and for 100 it returns Max. Any other percentile
-// is computed from the histogram, so it is an approximation within 1% relative error (clamped to [Min, Max]),
-// even for a Report built from raw data whose stored percentiles are exact.
+// is computed from the histogram, so it is an approximation within 1% relative error, even for a Report built
+// from raw data whose stored percentiles are exact. It is clamped between the neighbouring known values
+// (Min, P50, P90, P95, P99, Max), so the percentiles never come out of order: p99.9 is never below P99.
 //
 // ok is false when there is nothing to answer from: Count is 0, p is out of range, or p needs the histogram
 // and there is none (for example a Latency read from version 1 JSON).
@@ -79,7 +80,20 @@ func (l Latency) Percentile(p float64) (d time.Duration, ok bool) {
 	if l.hist.Total() != l.Count {
 		return 0, false
 	}
-	return min(max(l.hist.Percentile(p), l.Min), l.Max), true
+	// The true value lies between the known values on either side, so clamping to them never adds error
+	// and keeps the order of the percentiles even when the stored ones are exact and this one is not.
+	lo, hi := l.Min, l.P50
+	switch {
+	case p > 99:
+		lo, hi = l.P99, l.Max
+	case p > 95:
+		lo, hi = l.P95, l.P99
+	case p > 90:
+		lo, hi = l.P90, l.P95
+	case p > 50:
+		lo, hi = l.P50, l.P90
+	}
+	return min(max(l.hist.Percentile(p), lo), max(lo, hi)), true
 }
 
 // tailSamples is the number of observations from which a summary shows p99.9. With fewer,
