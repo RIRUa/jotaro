@@ -67,7 +67,9 @@ func mergeMeta(reps []*Report) *record.Meta {
 		// An input that is itself merged contributes the labels of its own inputs.
 		own := m.InputLabels
 		if own == nil {
-			own = []map[string]string{m.Labels}
+			// A merge without any label has no list, but it still stands for inputCount(m) inputs, so keep the positions.
+			own = make([]map[string]string, inputCount(m))
+			own[0] = m.Labels
 		}
 		for _, l := range own {
 			labeled = labeled || len(l) > 0
@@ -196,7 +198,11 @@ func metaRows(m *record.Meta) []metaRow {
 		add("scenarios", strings.Join(parts, " "))
 	}
 	if m.Inputs > 0 {
-		add("merged", fmt.Sprintf("%d results; the load above is that of one of them, not the sum", m.Inputs))
+		note := fmt.Sprintf("%d results", m.Inputs)
+		if m.Plan != nil {
+			note += "; the load above is that of one of them, not the sum"
+		}
+		add("merged", note)
 	}
 	add("target", m.BaseURL)
 	outcome := string(m.Outcome)

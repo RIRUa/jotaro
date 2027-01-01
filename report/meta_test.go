@@ -173,3 +173,21 @@ func TestLabelWithNewlineStaysOnOneLine(t *testing.T) {
 		t.Errorf("label not quoted:\n%s", out.String())
 	}
 }
+
+func TestInputLabelsKeepPositions(t *testing.T) {
+	a, b := metaReport(10, "", nil), metaReport(10, "", nil)
+	ab, _ := MergeReports(a, b) // two inputs, no labels
+	c := metaReport(10, "", map[string]string{"host": "c"})
+	got, _ := MergeReports(ab, c)
+	in := got.Meta.InputLabels
+	if got.Meta.Inputs != 3 || len(in) != 3 || in[2]["host"] != "c" {
+		t.Errorf("inputs = %d, input labels = %v", got.Meta.Inputs, in)
+	}
+	d := metaReport(20, "", nil)
+	mixed, _ := MergeReports(a, d)
+	var out bytes.Buffer
+	mixed.Print(&out)
+	if !strings.Contains(out.String(), "2 results") || strings.Contains(out.String(), "load above") {
+		t.Errorf("without a common plan:\n%s", out.String())
+	}
+}

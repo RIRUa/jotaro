@@ -416,7 +416,7 @@ jotaro compare [-raw] [-max-p95-regression <percent>] <base.json> <new.json>
 
 It prints a table of what changed from the base result to the new one: `rps` overall, and `p50` / `p95` / `p99` / `error_rate` overall and for each step that exists in both (matched by scenario and step name; a metric with no data in either run is left out). The CHANGE column is the relative change, and `worse` / `better` marks the direction (for `rps`, higher is better). `error_rate` is the same as in chapter 5: transport-level errors only.
 
-When both results have `meta`, a `warning:` line comes before the table if their plans or scenario mixes differ, or if either run was aborted or canceled. A warning does not change the exit code.
+When both results have `meta`, a `warning:` line comes before the table if their plans, scenario mixes or numbers of merged inputs (`inputs`) differ, or if either run was aborted or canceled. A warning does not change the exit code.
 
 With `-max-p95-regression <percent>`, the exit code is 1 when any p95 (overall or of a step) got worse by more than that percentage, with a `FAIL ...` line for each. Only the p95 is gated; the other rows are for reading. There is no statistical test of whether the difference is significant. With `-raw`, both inputs are read as raw data. In the library: `report.Compare(base, cur)` returns a `Comparison` (`Print`, `Violations(maxPct)`). Exit codes: `0`, `1` (a regression over the limit, or an unreadable input), `2` (usage error).
 
