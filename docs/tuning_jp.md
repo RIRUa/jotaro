@@ -87,27 +87,23 @@ conns:      new=124 reused=23908 (99.5% reused)
 
 テストにとっての意味（[#112](https://github.com/RIRUa/jotaro/issues/112)）: 1 000 の「ユーザー」は 1 つのクライアントだ。接続をバックエンドに固定するロードバランサーは、全員を 1 つのインスタンスに送る。パケットを 1 つ失うと全ストリームが同時に止まる。サーバーの接続ごとの制限（`MAX_CONCURRENT_STREAMS`、接続ごとのレート制限）はテスト全体を絞る。`conn_new` と TLS の時間は 1 回のハンドシェイクを表し、ユーザーの接続コストではない。サーバーが受け付ける接続も、`conn_new` よりずっと多いことがある。`net/http` が開始時に余分に張って使わずに閉じる接続は数えないからだ（[#184](https://github.com/RIRUa/jotaro/issues/184)）。
 
-結果にプロトコルは記録されないので、数字と並べて書いておく。`conns:` 行（HTTPS なのに `new` がユーザー数よりずっと少ない）とサーバーから分かる。処理中のリクエストごとに 1 接続に戻すには、`Run` の前に `http.DefaultTransport` の HTTP/2 を切る。`Run` はそれを複製する。これはプロセス全体のトランスポートを変えるが、テストだけを動かすプログラムでは問題ない。そしてこの複製に頼っている（本来の置き場所は `Plan.Transport` だ。[#89](https://github.com/RIRUa/jotaro/issues/89)）。
+結果にプロトコルは記録されないので、数字と並べて書いておく。`conns:` 行（HTTPS なのに `new` がユーザー数よりずっと少ない）とサーバーから分かる。処理中のリクエストごとに 1 接続に戻すには、全ユーザーが共有するトランスポートを設定する `Plan.Transport` で HTTP/2 を切る。
 
 ```go
 package main
 
 import (
-	"crypto/tls"
 	"net/http"
+
+	"github.com/RIRUa/jotaro"
 )
 
-// forceHTTP1 は、このプロセスの実行で HTTP/2 を切る。jotaro.Run の前に呼ぶ。
-func forceHTTP1() {
-	t, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return // 既定のトランスポートが差し替えられている: 変えるものがない
-	}
-	t.ForceAttemptHTTP2 = false
-	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+// forceHTTP1 は、1 回の実行で HTTP/2 を切る。
+func forceHTTP1(p *jotaro.Plan) {
+	p.Transport = func(tr *http.Transport) { tr.ForceAttemptHTTP2 = false }
 }
 
-func main() { forceHTTP1() }
+func main() { forceHTTP1(&jotaro.Plan{}) }
 ```
 
 これを入れると、上と同じ実行は `new=50 reused=4600` になり、サーバーには HTTP/2 のリクエストが 1 つも来なかった。

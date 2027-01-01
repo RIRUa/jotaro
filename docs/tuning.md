@@ -87,27 +87,23 @@ All virtual users share one `http.Transport`. Over HTTP/1.1 that means about one
 
 What it means for a test ([#112](https://github.com/RIRUa/jotaro/issues/112)): 1 000 "users" are one client. A load balancer that pins a connection to a backend sends all of them to one instance; one lost packet stalls every stream at once; per-connection limits on the server (`MAX_CONCURRENT_STREAMS`, rate limits per connection) throttle the whole test. `conn_new` and the TLS timings describe one handshake, not the connection cost of a user. The server may also accept many more connections than `conn_new`, because the extra connections that `net/http` dials at start-up and closes unused are not counted ([#184](https://github.com/RIRUa/jotaro/issues/184)).
 
-The result does not record the protocol, so state it next to the numbers. You can tell from the `conns:` line (`new` far below the users, with HTTPS) and from the server. To force one connection per concurrent request again, turn HTTP/2 off on `http.DefaultTransport` before `Run`; `Run` clones it. This changes the process-wide transport, which is fine for a program that only runs the test, and it relies on that cloning (`Plan.Transport` is the proper place for it, [#89](https://github.com/RIRUa/jotaro/issues/89)):
+The result does not record the protocol, so state it next to the numbers. You can tell from the `conns:` line (`new` far below the users, with HTTPS) and from the server. To force one connection per concurrent request again, turn HTTP/2 off with `Plan.Transport`, which configures the transport that all users share:
 
 ```go
 package main
 
 import (
-	"crypto/tls"
 	"net/http"
+
+	"github.com/RIRUa/jotaro"
 )
 
-// forceHTTP1 turns HTTP/2 off for the runs of this process. Call it before jotaro.Run.
-func forceHTTP1() {
-	t, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return // a replaced default transport: nothing to change
-	}
-	t.ForceAttemptHTTP2 = false
-	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+// forceHTTP1 turns HTTP/2 off for one run.
+func forceHTTP1(p *jotaro.Plan) {
+	p.Transport = func(tr *http.Transport) { tr.ForceAttemptHTTP2 = false }
 }
 
-func main() { forceHTTP1() }
+func main() { forceHTTP1(&jotaro.Plan{}) }
 ```
 
 With it, the same run as above showed `new=50 reused=4600` and the server saw no HTTP/2 request.
