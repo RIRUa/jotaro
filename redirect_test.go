@@ -8,9 +8,11 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/RIRUa/jotaro/internal/memnet"
 	"github.com/RIRUa/jotaro/record"
 )
 
@@ -224,18 +226,104 @@ func TestRedirectFailures(t *testing.T) {
 	})
 }
 
-// TestRedirectLatencyExcludesCheckRedirect checks that a slow CheckRedirect of the client is not part of the hop.
+// memRedirectServer serves, over memnet, /moved (a 302 to /next) and /next. nextCalls counts the requests
+// that reached /next.
+func memRedirectServer(nextCalls *atomic.Int64) *memnet.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/moved", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/next")
+		w.WriteHeader(http.StatusFound)
+		_, _ = io.WriteString(w, "moved")
+	})
+	mux.HandleFunc("/next", func(http.ResponseWriter, *http.Request) { nextCalls.Add(1) })
+	return memnet.Start(mux)
+}
+
+// TestRedirectChainEndsAfterBody checks that the request following a redirect is not recorded when the
+// request is canceled or times out after the body of the redirect has arrived.
+func TestRedirectChainEndsAfterBody(t *testing.T) {
+	const limit = time.Second
+	for _, c := range []struct {
+		name    string
+		timeout time.Duration
+		cause   error
+		err     record.ErrKind
+	}{
+		{"canceled", 0, nil, record.ErrCanceled},
+		{"canceled with a cause", 0, errors.New("shutdown"), record.ErrCanceled},
+		{"client timeout", limit, nil, record.ErrTimeout},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				var nextCalls atomic.Int64
+				srv := memRedirectServer(&nextCalls)
+				defer srv.Close()
+				ctx, cancel := context.WithCancelCause(context.Background())
+				defer cancel(nil)
+				client := &http.Client{Timeout: c.timeout, CheckRedirect: func(*http.Request, []*http.Request) error {
+					time.Sleep(2 * limit)
+					if c.timeout == 0 {
+						cancel(c.cause)
+					}
+					return nil
+				}}
+				var recs []record.Record
+				e := &executor{ctx: ctx, client: client, baseURL: srv.URL,
+					sink: func(r record.Record) { recs = append(recs, r) }}
+
+				if newRequest(e, http.MethodGet, "/moved").Do().Err() == nil {
+					t.Fatal("no error")
+				}
+				if len(recs) != 1 || nextCalls.Load() != 0 {
+					t.Fatalf("records = %+v, %d requests to /next, want the redirect only", recs, nextCalls.Load())
+				}
+				if r := recs[0]; !strings.HasSuffix(r.URL, "/moved") || r.Err != c.err || r.Latency != memnet.Latency {
+					t.Errorf("record = %+v, want error %q and latency %v", r, c.err, memnet.Latency)
+				}
+			})
+		})
+	}
+}
+
+// TestRedirectLatencyExcludesCheckRedirect checks that the time a CheckRedirect of the client takes belongs to
+// neither of the round trips around it.
 func TestRedirectLatencyExcludesCheckRedirect(t *testing.T) {
-	e, recs := redirectExecutor(redirectServer(t))
-	e.client.CheckRedirect = func(*http.Request, []*http.Request) error {
-		time.Sleep(150 * time.Millisecond)
-		return nil
-	}
-	if err := newRequest(e, http.MethodGet, "/login").Do().ExpectStatus(200); err != nil {
-		t.Fatal(err)
-	}
-	if len(*recs) != 2 || (*recs)[0].Latency >= 100*time.Millisecond {
-		t.Fatalf("records = %+v", *recs)
+	for _, c := range []struct {
+		name    string
+		answer  error
+		records int
+	}{
+		{"followed", nil, 2},
+		{"last response", http.ErrUseLastResponse, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			inBubble(t, func(t *testing.T) {
+				var nextCalls atomic.Int64
+				srv := memRedirectServer(&nextCalls)
+				defer srv.Close()
+				client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+					time.Sleep(time.Second)
+					return c.answer
+				}}
+				var recs []record.Record
+				e := &executor{ctx: context.Background(), client: client, baseURL: srv.URL,
+					sink: func(r record.Record) { recs = append(recs, r) }}
+
+				resp := newRequest(e, http.MethodGet, "/moved").Do()
+				if resp.Err() != nil || len(recs) != c.records {
+					t.Fatalf("err = %v, records = %+v", resp.Err(), recs)
+				}
+				if c.answer != nil && string(resp.Body) != "moved" {
+					t.Errorf("body = %q", resp.Body)
+				}
+				for i, r := range recs {
+					// Each round trip takes the latency of the network and nothing else.
+					if r.Latency != memnet.Latency {
+						t.Errorf("record %d: latency = %v, want %v", i, r.Latency, memnet.Latency)
+					}
+				}
+			})
+		})
 	}
 }
 

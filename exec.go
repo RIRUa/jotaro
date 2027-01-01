@@ -147,7 +147,7 @@ func (e *executor) do(r *Request) *Response {
 		resp.Body, err = readBody(hr.Body, hr.ContentLength)
 		hr.Body.Close()
 	}
-	rec.Latency = time.Since(rec.Start)
+	rec.Latency = x.latency(time.Now())
 	rec.BytesIn = int64(len(resp.Body))
 	x.fill(rec)
 
