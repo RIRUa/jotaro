@@ -111,6 +111,9 @@ func fuzzJSONSeeds() []string {
 		`{"version":2,"requests":{"count":2,"latency":{"count":2,"min_ns":9223372036854775807,"mean_ns":9223372036854775807,"p50_ns":9223372036854775807,"p95_ns":9223372036854775807,"max_ns":9223372036854775807}}}`,
 		`{"version":2,"scenarios":[{"name":"s","steps":[{"name":"a"},{"name":"a"}]},{"name":"s"}]}`,
 		`{"version":2} {"version":2}`,
+		`{"version":3,"meta":{"inputs":1000000000000000000}}`,
+		`{"version":3,"meta":{"inputs":-5,"input_labels":[null,{"a":"b"}]}}`,
+		`{"version":3,"meta":{"inputs":9223372036854775807,"plan":{"duration_ns":-1},"scenarios":[{"name":"s","weight":-1}]}}`,
 		strings.Repeat(`[`, 100),
 	}
 }

@@ -191,3 +191,22 @@ func TestInputLabelsKeepPositions(t *testing.T) {
 		t.Errorf("without a common plan:\n%s", out.String())
 	}
 }
+
+func TestMergeHugeInputs(t *testing.T) {
+	for _, in := range []string{
+		`{"version":3,"meta":{"inputs":1000000000000000000}}`,
+		`{"version":3,"meta":{"inputs":-5}}`,
+	} {
+		rep, err := ReadJSON(strings.NewReader(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := MergeReports(rep, rep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Meta.Inputs != 2 || len(m.Meta.InputLabels) != 2 {
+			t.Errorf("%s: Inputs = %d, InputLabels = %v", in, m.Meta.Inputs, m.Meta.InputLabels)
+		}
+	}
+}

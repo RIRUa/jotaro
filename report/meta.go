@@ -31,12 +31,10 @@ func mergeMeta(reps []*Report) *record.Meta {
 	}
 
 	out := metas[0].Clone()
-	out.Inputs = 0
 	var (
 		reasons           []string
 		aborted, canceled bool
 		inputs            []map[string]string
-		labeled           bool
 	)
 	for _, m := range metas {
 		keepCommon(&out.JotaroVersion, m.JotaroVersion)
@@ -50,7 +48,6 @@ func mergeMeta(reps []*Report) *record.Meta {
 		if !samePlan(out.Plan, m.Plan) {
 			out.Plan = nil
 		}
-		out.Inputs += inputCount(m)
 		if !sameScenarios(out.Scenarios, m.Scenarios) {
 			out.Scenarios = nil
 		}
@@ -64,15 +61,13 @@ func mergeMeta(reps []*Report) *record.Meta {
 		if m.AbortReason != "" && !slices.Contains(reasons, m.AbortReason) {
 			reasons = append(reasons, m.AbortReason)
 		}
-		// An input that is itself merged contributes the labels of its own inputs.
+		// An input that is itself merged contributes the labels of its own inputs, one entry each. Nothing is
+		// sized from Inputs, which comes from a file and can be anything.
 		own := m.InputLabels
-		if own == nil {
-			// A merge without any label has no list, but it still stands for inputCount(m) inputs, so keep the positions.
-			own = make([]map[string]string, inputCount(m))
-			own[0] = m.Labels
+		if len(own) == 0 {
+			own = []map[string]string{m.Labels}
 		}
 		for _, l := range own {
-			labeled = labeled || len(l) > 0
 			inputs = append(inputs, maps.Clone(l))
 		}
 	}
@@ -83,14 +78,13 @@ func mergeMeta(reps []*Report) *record.Meta {
 		out.Outcome = record.OutcomeCanceled
 	}
 	out.AbortReason = strings.Join(reasons, "; ")
-	out.InputLabels = nil
-	if labeled {
-		out.InputLabels = inputs
-	}
+	// A merge always lists one entry per input, empty when an input has no labels, so the positions are kept.
+	out.InputLabels, out.Inputs = inputs, len(inputs)
 	return out.Clone()
 }
 
-// inputCount is how many runs m stands for: 1 unless it is itself the product of a merge.
+// inputCount is how many runs m stands for: 1 unless it is itself the product of a merge. It is only compared,
+// never used as a size, because it comes from the file.
 func inputCount(m *record.Meta) int {
 	return max(m.Inputs, 1)
 }
