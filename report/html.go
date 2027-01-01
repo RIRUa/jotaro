@@ -186,14 +186,20 @@ func latencyCellList(l Latency) []string {
 }
 
 // latencyBars returns p50 to max with each as a share of max. It returns nil when there are no observations.
+// It includes p99.9 when there are enough observations for it (see Latency.tail).
 func latencyBars(l Latency) []htmlBar {
 	if l.Count == 0 || l.Max <= 0 {
 		return nil
 	}
-	pts := []struct {
+	type point struct {
 		label string
 		d     time.Duration
-	}{{"p50", l.P50}, {"p90", l.P90}, {"p95", l.P95}, {"p99", l.P99}, {"max", l.Max}}
+	}
+	pts := []point{{"p50", l.P50}, {"p90", l.P90}, {"p95", l.P95}, {"p99", l.P99}}
+	if d, ok := l.tail(); ok {
+		pts = append(pts, point{"p99.9", d})
+	}
+	pts = append(pts, point{"max", l.Max})
 	bars := make([]htmlBar, len(pts))
 	for i, p := range pts {
 		bars[i] = htmlBar{Label: p.label, Value: fmtDur(p.d), Pct: float64(p.d) / float64(l.Max) * 100}
