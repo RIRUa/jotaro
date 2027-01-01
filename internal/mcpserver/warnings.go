@@ -168,7 +168,7 @@ func failedChecksWarning(rep *report.Report) *warning {
 		return nil
 	}
 	return &warning{warnFailedChecks, "failures that error_rate does not show (it counts request errors such as timeouts, not failed Expect* checks): " +
-		strings.Join(parts, "; ") + "; judge iteration_fail_rate, and do not read \"no errors\" as \"all answers were right\""}
+		strings.Join(parts, "; ") + "; judge step_fail_rate or iteration_fail_rate, and do not read \"no errors\" as \"all answers were right\""}
 }
 
 // clientErrorShareOf is the share of q's requests that got a 4xx response.
