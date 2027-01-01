@@ -14,6 +14,9 @@ import (
 // Print writes the report to w in a human-readable form.
 func (r *Report) Print(w io.Writer) {
 	fmt.Fprintln(w, "=== Summary ===")
+	for _, row := range metaRows(r.Meta) {
+		fmt.Fprintf(w, "%-11s %s\n", row.Name+":", row.Value)
+	}
 	fmt.Fprintf(w, "elapsed:    %s\n", fmtDur(r.Elapsed))
 	fmt.Fprintf(w, "requests:   %d (%.2f/s)\n", r.Requests.Count, r.RPS())
 	fmt.Fprintf(w, "status:     %s\n", fmtStatus(r.Requests.Status))

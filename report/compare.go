@@ -58,13 +58,15 @@ func sign(f float64) int {
 // Comparison is the result of Compare.
 type Comparison struct {
 	Deltas []Delta
+	// Warnings says why the two results may not be comparable, such as different plans (see record.Meta).
+	Warnings []string
 }
 
 // Compare diffs two results. The overall metrics come first, then one set per step
 // that exists in both runs (matched by scenario and step name). Metrics without data
 // in either run are left out.
 func Compare(base, cur *Report) Comparison {
-	var c Comparison
+	c := Comparison{Warnings: metaWarnings(base.Meta, cur.Meta)}
 	add := func(scope, metric string, higher bool, b, n float64) {
 		c.Deltas = append(c.Deltas, Delta{Scope: scope, Metric: metric, Base: b, New: n, HigherIsBetter: higher})
 	}
@@ -131,6 +133,9 @@ func (c Comparison) Violations(maxPct float64) []Delta {
 
 // Print writes the comparison as a table.
 func (c Comparison) Print(w io.Writer) {
+	for _, warning := range c.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warning)
+	}
 	fmt.Fprintf(w, "%-24s %-11s %12s %12s %9s\n", "SCOPE", "METRIC", "BASE", "NEW", "CHANGE")
 	for _, d := range c.Deltas {
 		t := Threshold{Metric: d.Metric}

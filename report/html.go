@@ -91,6 +91,7 @@ type htmlView struct {
 	TLS       []htmlBar
 	Charts    []htmlChart // time series; nil if there is none
 	Scenarios []htmlScenario
+	Meta      []metaRow // what was run; nil if unknown
 }
 
 // latencyHeaders are the column names that match the cells from latencyCellList.
@@ -121,6 +122,7 @@ func (r *Report) toHTMLView() htmlView {
 		DNS:      latencyBars(r.Requests.DNS),
 		Connect:  latencyBars(r.Requests.Connect),
 		TLS:      latencyBars(r.Requests.TLS),
+		Meta:     metaRows(r.Meta),
 	}
 	if !r.StartedAt.IsZero() {
 		v.Started = r.StartedAt.UTC().Format("2006-01-02 15:04:05 UTC")

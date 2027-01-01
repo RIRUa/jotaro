@@ -16,7 +16,7 @@ import (
 //
 // The stream starts with a meta line that has what is known at the start (Open and StartedAt). Close
 // writes the health lines and a second meta line with the final Dropped and Elapsed; for fields in both,
-// ReadRaw takes the last one.
+// ReadRaw takes the last one. SetMeta adds a meta line with what is known about the run.
 //
 // The buffer is flushed to w at most one second after a record is written (and at once in Close), so
 // the stream can be followed live (tail -f) and, if the process dies before Close, at most about
@@ -30,6 +30,7 @@ type RawWriter struct {
 	e        *rawEncoder
 	open     bool
 	start    time.Time
+	meta     *Meta
 	err      error
 	closed   bool
 	interval time.Duration // longest time a written line waits in the buffer
@@ -50,7 +51,7 @@ func NewRawWriter(w io.Writer, open bool, start time.Time) *RawWriter {
 // newRawWriter is NewRawWriter with the flush interval as a parameter, so tests need not wait a second.
 func newRawWriter(w io.Writer, open bool, start time.Time, interval time.Duration) *RawWriter {
 	rw := &RawWriter{e: newRawEncoder(w), open: open, start: start, interval: interval}
-	rw.err = rw.e.meta(open, 0, start, 0)
+	rw.err = rw.e.meta(open, 0, start, 0, nil)
 	rw.schedule()
 	return rw
 }
@@ -93,6 +94,17 @@ func (rw *RawWriter) write(f func(*rawEncoder) error) {
 	rw.schedule()
 }
 
+// SetMeta records what is being run. It writes a meta line at once, so that the information survives a run
+// that is killed, and Close repeats it in the final meta line. Call it again to replace it, for example
+// with the outcome before Close. m is copied.
+func (rw *RawWriter) SetMeta(m *Meta) {
+	m = m.Clone()
+	rw.write(func(e *rawEncoder) error {
+		rw.meta = m // write holds rw.mu
+		return e.meta(rw.open, 0, rw.start, 0, m)
+	})
+}
+
 // ObserveRequest writes one request line.
 func (rw *RawWriter) ObserveRequest(r Record) {
 	rw.write(func(e *rawEncoder) error { return e.request(r) })
@@ -131,7 +143,7 @@ func (rw *RawWriter) Close(dropped int, elapsed time.Duration, health []HealthPo
 			return rw.err
 		}
 	}
-	if rw.err = rw.e.meta(rw.open, dropped, rw.start, elapsed); rw.err != nil {
+	if rw.err = rw.e.meta(rw.open, dropped, rw.start, elapsed, rw.meta); rw.err != nil {
 		return rw.err
 	}
 	rw.err = rw.e.bw.Flush()

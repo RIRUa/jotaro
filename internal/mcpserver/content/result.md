@@ -23,6 +23,7 @@ if err := rep.Write(f, report.FormatJSON); err != nil { // FormatText | FormatJS
 
 ```
 Report
+├─ meta         what was run: versions, target, plan, scenarios, outcome, labels (absent in older results)
 ├─ open         true for the open model (Arrival), false for the closed model (Users or UserStages)
 ├─ dropped      arrivals not run because MaxUsers was reached (open model)
 ├─ elapsed      run time (slightly longer than Plan.Duration)
