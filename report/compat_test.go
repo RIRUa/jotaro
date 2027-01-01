@@ -272,6 +272,20 @@ func goldenReport() *Report {
 			{Scenario: "admin", UserID: 3, Start: t0.Add(1500 * ms), Duration: 10 * ms, Err: record.ErrExpect},
 		},
 		Health: []record.HealthPoint{{Second: 0, Goroutines: 12, CPU: 0.25}, {Second: 1, Goroutines: 31, CPU: -1}},
+		// Every field of Meta, so that the golden file pins the JSON names.
+		Meta: &record.Meta{
+			JotaroVersion: "v0.2.0", GoVersion: "go1.25.1", OS: "linux", Arch: "amd64", GOMAXPROCS: 8,
+			BaseURL: "https://staging.example.com", Model: record.ModelArrival,
+			Plan: &record.PlanInfo{
+				DurationNS: int64(time.Minute), Users: 2, StartUsers: 1,
+				UserStages: []record.StageInfo{{Target: 5, ForNS: int64(10 * time.Second)}},
+				Arrival:    "Rate(10, 1s)", MaxUsers: 100, TimeoutNS: int64(30 * time.Second), GraceNS: int64(30 * time.Second),
+			},
+			Scenarios: []record.ScenarioInfo{{Name: "shop", Weight: 7}, {Name: "admin", Weight: 3}},
+			Outcome:   record.OutcomeAborted, AbortReason: "error_rate>50% (at 1s)",
+			Labels: map[string]string{"commit": "abc123"}, Inputs: 2,
+			InputLabels: []map[string]string{{"host": "a"}, {"host": "b"}},
+		},
 	}
 	return FromRaw(raw)
 }

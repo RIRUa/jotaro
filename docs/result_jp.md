@@ -137,7 +137,7 @@ if err := rep.WriteJSON(f); err != nil {
 - `model` は `users`、`user_stages`、`arrival` のいずれか。`plan` には `users`、または `start_users` と `user_stages`、または `arrival`（`Rate(10, 1s)` など）と `max_users` が入る。`timeout_ns`、`grace_ns`、`max_users` は既定値を適用した実際の値。0 や不明の項目は省略する。
 - `outcome` は `completed`、`aborted`（`AbortOn`。`abort_reason` が付く）、`canceled`（`Run` に渡したコンテキストが終了した）。強制終了された実行の生データには無い。
 - `labels` は `Plan.Labels`。テスト対象のコミットなど、自由な文字列。そのまま書き出すので、秘密情報は入れない。
-- `Plan.BaseURL` のユーザー情報部分（`user:password@`）は取り除く。クエリ文字列のトークンなど、ほかの部分はそのまま書く。生データのリクエスト URL はこの処理の対象外。
+- `Plan.BaseURL` のユーザー情報（`user:password@`）、クエリ、フラグメントは取り除く（トークンはここに置かれがちなため。`.../hook?token=...`）。解析できず秘密が含まれうる値は書かない。生データのリクエスト URL はこの処理の対象外なので、シナリオが URL に秘密を入れる場合は生データを機密として扱う。`inputs` は merge が付ける: 結合した結果の数（結合済みの入力の入力数も数える）。
 - `jotaro_version` はプログラムのビルド情報から取る。記録されていない場合（jotaro のリポジトリ内でのビルドなど）は省略する。
 
 ### HTML レポート（実装済み）
@@ -179,7 +179,7 @@ jotaro merge -format html -o report.html a.json b.json
 | `P50`〜`P99` | ヒストグラムを足して求め直す（**相対誤差 1% 以内**） |
 | シナリオ・ステップ | 名前で突き合わせ。並びは最初に現れた順 |
 | `Open` が揃っていない | エラー（モデルが違う結果は混ぜられない） |
-| `meta` | 全入力で同じ項目は残し、違う項目は省略する。`outcome` は最も悪いもの（`aborted`、次に `canceled`）で、異なる `abort_reason` は連結する。`labels` は全入力に共通のラベル、`input_labels` は入力ごとのラベル |
+| `meta` | 全入力で同じ項目は残し、違う項目は省略する。`outcome` は最も悪いもの（`aborted`、次に `canceled`）で、異なる `abort_reason` は連結する。`labels` は全入力に共通のラベル、`input_labels` は入力ごとのラベル。`inputs` は結合した結果の数（このとき `plan` の負荷は入力 1 つ分で、テキストと HTML のレポートにもそう表示する） |
 
 - **ヒストグラム**: 各 `latency` に対数バケット（DDSketch 方式、相対誤差 1%）を持たせた（JSON の `buckets`: バケット番号 → 件数）。バケットは足し算で結合できるので、何台分でも順序に関係なく同じ結果になる。全記録から作ったレポート（`BuildReport`、`FromRaw`）の `P50`〜`P99` は nearest-rank の正確な値。逐次集計したもの（`Run`。`Plan.Raw` の有無は問わない）と、結合したものは近似になる。
 - **サイズ**: バケットの数は分布の広がりで決まる（件数には比例しない）。10 万件・裾の重い分布で 1 つの `latency` あたり数百バケット。

@@ -28,7 +28,8 @@ import (
 //   - Meta keeps the fields that are the same in every input and leaves the others empty (a report without
 //     Meta shares none). The outcome is the worst one (aborted, then canceled), with the distinct abort
 //     reasons joined; "completed" needs every input to be completed. Labels holds the labels that all
-//     inputs share and InputLabels the labels of each input.
+//     inputs share and InputLabels the labels of each input. Inputs is the number of merged results,
+//     counting those of inputs that were merged themselves.
 //
 // Reports whose Open differs cannot be mixed, so an error is returned.
 func MergeReports(reps ...*Report) (*Report, error) {

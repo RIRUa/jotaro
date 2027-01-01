@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/RIRUa/jotaro/record"
 )
@@ -13,7 +15,7 @@ import (
 // mergeMeta combines the Meta of the reports as described on MergeReports. It returns nil when none has one.
 func mergeMeta(reps []*Report) *record.Meta {
 	if len(reps) == 1 {
-		return reps[0].Meta.Clone()
+		return reps[0].Meta.Clone() // a merge of one result is that result
 	}
 	metas := make([]*record.Meta, len(reps))
 	known := false
@@ -29,6 +31,7 @@ func mergeMeta(reps []*Report) *record.Meta {
 	}
 
 	out := metas[0].Clone()
+	out.Inputs = 0
 	var (
 		reasons           []string
 		aborted, canceled bool
@@ -47,7 +50,8 @@ func mergeMeta(reps []*Report) *record.Meta {
 		if !samePlan(out.Plan, m.Plan) {
 			out.Plan = nil
 		}
-		if !slices.Equal(out.Scenarios, m.Scenarios) {
+		out.Inputs += inputCount(m)
+		if !sameScenarios(out.Scenarios, m.Scenarios) {
 			out.Scenarios = nil
 		}
 		maps.DeleteFunc(out.Labels, func(k, v string) bool {
@@ -82,6 +86,17 @@ func mergeMeta(reps []*Report) *record.Meta {
 		out.InputLabels = inputs
 	}
 	return out.Clone()
+}
+
+// inputCount is how many runs m stands for: 1 unless it is itself the product of a merge.
+func inputCount(m *record.Meta) int {
+	return max(m.Inputs, 1)
+}
+
+// sameScenarios reports whether a and b are the same mix, whatever the order.
+func sameScenarios(a, b []record.ScenarioInfo) bool {
+	byName := func(x, y record.ScenarioInfo) int { return strings.Compare(x.Name, y.Name) }
+	return slices.Equal(slices.SortedFunc(slices.Values(a), byName), slices.SortedFunc(slices.Values(b), byName))
 }
 
 // keepCommon clears *dst when v differs from it.
@@ -135,8 +150,11 @@ func metaWarnings(base, cur *record.Meta) []string {
 	case base.Plan != nil && cur.Plan != nil:
 		diff = planDiff(base.Plan, cur.Plan)
 	}
-	if base.Scenarios != nil && cur.Scenarios != nil && !slices.Equal(base.Scenarios, cur.Scenarios) {
+	if base.Scenarios != nil && cur.Scenarios != nil && !sameScenarios(base.Scenarios, cur.Scenarios) {
 		diff = append(diff, "scenarios")
+	}
+	if inputCount(base) != inputCount(cur) {
+		diff = append(diff, "number of merged inputs")
 	}
 	var out []string
 	if len(diff) > 0 {
@@ -176,6 +194,9 @@ func metaRows(m *record.Meta) []metaRow {
 			parts[i] = fmt.Sprintf("%s=%d", s.Name, s.Weight)
 		}
 		add("scenarios", strings.Join(parts, " "))
+	}
+	if m.Inputs > 0 {
+		add("merged", fmt.Sprintf("%d results; the load above is that of one of them, not the sum", m.Inputs))
 	}
 	add("target", m.BaseURL)
 	outcome := string(m.Outcome)
@@ -229,11 +250,20 @@ func formatLoad(p *record.PlanInfo) string {
 	return strings.Join(parts, "; ")
 }
 
+// quoteIfControl quotes s as a Go string when it has a control character, so that a label cannot add a line
+// to the text report or hide the rest of one.
+func quoteIfControl(s string) string {
+	if strings.ContainsFunc(s, unicode.IsControl) {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
 // formatLabels lists labels as "commit=abc env=staging", sorted by key.
 func formatLabels(l map[string]string) string {
 	parts := make([]string, 0, len(l))
 	for _, k := range slices.Sorted(maps.Keys(l)) {
-		parts = append(parts, k+"="+l[k])
+		parts = append(parts, quoteIfControl(k)+"="+quoteIfControl(l[k]))
 	}
 	return strings.Join(parts, " ")
 }

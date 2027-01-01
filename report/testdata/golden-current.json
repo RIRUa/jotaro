@@ -799,5 +799,53 @@
       "goroutines": 31,
       "cpu": -1
     }
-  ]
+  ],
+  "meta": {
+    "jotaro_version": "v0.2.0",
+    "go_version": "go1.25.1",
+    "os": "linux",
+    "arch": "amd64",
+    "gomaxprocs": 8,
+    "base_url": "https://staging.example.com",
+    "model": "arrival",
+    "plan": {
+      "duration_ns": 60000000000,
+      "users": 2,
+      "start_users": 1,
+      "user_stages": [
+        {
+          "target": 5,
+          "for_ns": 10000000000
+        }
+      ],
+      "arrival": "Rate(10, 1s)",
+      "max_users": 100,
+      "timeout_ns": 30000000000,
+      "grace_ns": 30000000000
+    },
+    "scenarios": [
+      {
+        "name": "shop",
+        "weight": 7
+      },
+      {
+        "name": "admin",
+        "weight": 3
+      }
+    ],
+    "outcome": "aborted",
+    "abort_reason": "error_rate\u003e50% (at 1s)",
+    "labels": {
+      "commit": "abc123"
+    },
+    "inputs": 2,
+    "input_labels": [
+      {
+        "host": "a"
+      },
+      {
+        "host": "b"
+      }
+    ]
+  }
 }

@@ -122,3 +122,54 @@ func TestMetaInTextAndHTML(t *testing.T) {
 		t.Error("label is not escaped in HTML")
 	}
 }
+
+func TestMergeMetaInputs(t *testing.T) {
+	a, b := metaReport(10, record.OutcomeCompleted, nil), metaReport(10, record.OutcomeCompleted, nil)
+	merged, err := MergeReports(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged.Meta.Inputs != 2 || merged.Meta.Plan.Users != 10 {
+		t.Errorf("Meta = %+v", merged.Meta)
+	}
+	if again, _ := MergeReports(merged, a); again.Meta.Inputs != 3 {
+		t.Errorf("inputs of a merge of a merge = %d, want 3", again.Meta.Inputs)
+	}
+	var out bytes.Buffer
+	merged.Print(&out)
+	if !strings.Contains(out.String(), "2 results") {
+		t.Errorf("text report does not say the result is merged:\n%s", out.String())
+	}
+	w := Compare(a, merged).Warnings
+	if len(w) != 1 || !strings.Contains(w[0], "number of merged inputs") {
+		t.Errorf("warnings = %v", w)
+	}
+	if w := Compare(merged, merged).Warnings; w != nil {
+		t.Errorf("two merges of the same size: %v", w)
+	}
+}
+
+func TestScenarioOrderDoesNotMatter(t *testing.T) {
+	a, b := metaReport(1, "", nil), metaReport(1, "", nil)
+	a.Meta.Scenarios = []record.ScenarioInfo{{Name: "a", Weight: 7}, {Name: "b", Weight: 3}}
+	b.Meta.Scenarios = []record.ScenarioInfo{{Name: "b", Weight: 3}, {Name: "a", Weight: 7}}
+	if w := Compare(a, b).Warnings; w != nil {
+		t.Errorf("warnings = %v", w)
+	}
+	if m, _ := MergeReports(a, b); len(m.Meta.Scenarios) != 2 {
+		t.Errorf("merged scenarios = %v", m.Meta.Scenarios)
+	}
+	b.Meta.Scenarios[0].Weight = 4
+	if w := Compare(a, b).Warnings; len(w) != 1 {
+		t.Errorf("a different weight: %v", w)
+	}
+}
+
+func TestLabelWithNewlineStaysOnOneLine(t *testing.T) {
+	rep := metaReport(1, record.OutcomeCompleted, map[string]string{"note": "x\nerrors:     none"})
+	var out bytes.Buffer
+	rep.Print(&out)
+	if strings.Contains(out.String(), "\nerrors:     none") || !strings.Contains(out.String(), `note="x\nerrors:     none"`) {
+		t.Errorf("label not quoted:\n%s", out.String())
+	}
+}

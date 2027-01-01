@@ -36,7 +36,7 @@ type Meta struct {
 	Arch          string `json:"arch,omitempty"`
 	GOMAXPROCS    int    `json:"gomaxprocs,omitempty"`
 
-	// BaseURL is Plan.BaseURL without its userinfo part, so that credentials are not written.
+	// BaseURL is Plan.BaseURL without its userinfo, query and fragment, so that credentials and tokens are not written.
 	BaseURL string `json:"base_url,omitempty"`
 	// Model is ModelUsers, ModelUserStages or ModelArrival.
 	Model     string         `json:"model,omitempty"`
@@ -48,6 +48,9 @@ type Meta struct {
 	AbortReason string `json:"abort_reason,omitempty"`
 	// Labels is Plan.Labels. In a merged result it holds the labels that all inputs share.
 	Labels map[string]string `json:"labels,omitempty"`
+	// Inputs is the number of results that were merged into this one, counting the inputs of inputs that
+	// were merged themselves. It is 0 for a result that is not the product of a merge.
+	Inputs int `json:"inputs,omitempty"`
 	// InputLabels is set only in a merged result: the labels of each input, in the order they were given.
 	InputLabels []map[string]string `json:"input_labels,omitempty"`
 }

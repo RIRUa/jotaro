@@ -55,18 +55,16 @@ func (p Plan) meta(timeout, grace time.Duration) *record.Meta {
 	return m.Clone() // detach Labels from the caller's map
 }
 
-// redactURL returns raw without its userinfo part. When it cannot tell where the userinfo is (the URL does
-// not parse, or has no host) and there may be one, it returns "" rather than risk writing a password.
+// redactURL returns raw without its userinfo, query and fragment, the places where credentials and tokens
+// usually are (https://user:pass@host/path?token=...). When it cannot tell where they are (the URL does not
+// parse, or has no host) and there may be one, it returns "" rather than risk writing a secret.
 func redactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err == nil && u.Host != "" {
-		if u.User == nil {
-			return raw
-		}
-		u.User = nil
+		u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
 		return u.String()
 	}
-	if strings.Contains(raw, "@") {
+	if strings.ContainsAny(raw, "@?#") {
 		return ""
 	}
 	return raw

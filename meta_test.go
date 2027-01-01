@@ -16,8 +16,12 @@ func TestRedactURL(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                                "",
 		"http://localhost:8080/api":       "http://localhost:8080/api",
-		"https://alice:s3cret@host/p?q=1": "https://host/p?q=1",
+		"https://alice:s3cret@host/p?q=1": "https://host/p",
 		"https://token@host":              "https://host",
+		"https://host/hook?token=SECRET":  "https://host/hook",
+		"https://host/p?a=1#frag":         "https://host/p",
+		"https://host/p?":                 "https://host/p",
+		"/hook?token=SECRET":              "",
 		"alice:s3cret@host":               "",
 		"http://alice:s3%zz@host":         "",
 	} {

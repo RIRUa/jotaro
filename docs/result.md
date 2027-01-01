@@ -137,7 +137,7 @@ if err := rep.WriteJSON(f); err != nil {
 - `model` is `users`, `user_stages` or `arrival`. `plan` has `users`, `start_users` and `user_stages`, or `arrival` (such as `Rate(10, 1s)`) and `max_users`. `timeout_ns`, `grace_ns` and `max_users` are the effective values, with the defaults applied. A field that is 0 or unknown is left out.
 - `outcome` is `completed`, `aborted` (`AbortOn`, with `abort_reason`) or `canceled` (the context given to `Run` was done). The raw data of a killed run has none.
 - `labels` is `Plan.Labels`, free-form text such as the commit of the system under test. It is written as it is, so do not put secrets in it.
-- The userinfo part (`user:password@`) of `Plan.BaseURL` is removed. Other parts, such as a token in the query string, are written as they are. The request URLs in raw data are not changed by this.
+- The userinfo (`user:password@`), the query and the fragment of `Plan.BaseURL` are removed, because tokens are often there (`.../hook?token=...`); a value that cannot be parsed and may hold one is left out. The request URLs in raw data are not changed by this, so treat raw data as sensitive if a scenario puts secrets in URLs. `inputs` is set by a merge: the number of results combined, counting the inputs of merged inputs.
 - `jotaro_version` comes from the build information of the program. It is left out when that does not record it, such as for a build inside the jotaro repository.
 
 ### HTML report (implemented)
@@ -179,7 +179,7 @@ In the library: `report.MergeReports(reps ...*report.Report) (*report.Report, er
 | `P50`–`P99` | Recomputed by adding the histograms (**within 1% relative error**) |
 | Scenarios and steps | Matched by name. Order is that of first appearance |
 | `Open` differs | Error (results from different models cannot be mixed) |
-| `meta` | Fields equal in every input are kept, the others left out. `outcome` is the worst one (`aborted`, then `canceled`), with the distinct `abort_reason`s joined. `labels` has the labels all inputs share and `input_labels` the labels of each input |
+| `meta` | Fields equal in every input are kept, the others left out. `outcome` is the worst one (`aborted`, then `canceled`), with the distinct `abort_reason`s joined. `labels` has the labels all inputs share and `input_labels` the labels of each input; `inputs` is the number of results merged (the load in `plan` is then that of one input, and the text and HTML reports say so) |
 
 - **Histogram**: each `latency` carries logarithmic buckets (DDSketch style, 1% relative error) (`buckets` in the JSON: bucket number → count). Buckets can be merged by addition, so the result is the same for any number of machines in any order. For a report built from all records (`BuildReport`, `FromRaw`), `P50`–`P99` are exact nearest-rank values; for one built incrementally (`Run`, with or without `Plan.Raw`) and for merged reports they are approximate.
 - **Size**: the number of buckets depends on the spread of the distribution (not proportional to the count). For 100,000 samples of a heavy-tailed distribution, several hundred buckets per `latency`.
